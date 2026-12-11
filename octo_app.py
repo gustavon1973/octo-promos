@@ -455,6 +455,35 @@ class App(tk.Tk):
         self.refresh_ui()
         if self.check_files():
             self.after(600, self.startup_check)
+        self.after(300, self.check_updates)
+
+    # ---------- atualizacao automatica (GitHub) ----------
+    def check_updates(self):
+        def work():
+            try:
+                import updater
+                info = updater.check()
+            except Exception as e:
+                self.ui(lambda: self.log(PANE_DASH, f"Atualizacao: nao consegui verificar ({e})")); return
+            if info: self.ui(lambda: self.ask_update(info))
+        threading.Thread(target=work, daemon=True).start()
+
+    def ask_update(self, info):
+        nomes = "\n".join("- " + p for p, _ in info["files"][:12]) + ("\n..." if len(info["files"]) > 12 else "")
+        if not messagebox.askyesno("Nova versao disponivel", f"{len(info['files'])} arquivo(s) para atualizar:\n{nomes}\n\nAtualizar agora? O app reinicia sozinho."): return
+        def work():
+            try:
+                import updater
+                updater.apply(info, log=lambda m: self.ui(lambda: self.log(PANE_DASH, m)))
+                self.ui(self.restart_app)
+            except Exception as e:
+                self.ui(lambda: messagebox.showerror("Atualizacao falhou", f"Nada foi alterado no app.\n{e}"))
+        threading.Thread(target=work, daemon=True).start()
+
+    def restart_app(self):
+        messagebox.showinfo("Atualizado", "Atualizacao concluida. O app vai reiniciar.")
+        subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=ROOT)
+        self.on_close()
 
     # ---------- persistencia simples ----------
     def load_settings(self):

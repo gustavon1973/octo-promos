@@ -36,7 +36,6 @@ function Test-Port($port, $label){
 }
 $gwRunning = Test-Port 3000 "Gateway WhatsApp"
 $robotRunning = Test-Port 3001 "Robo / Dashboard"
-$n8nRunning = Test-Port 5678 "n8n"
 Write-Host ""
 # Auto-instala whatsapp-web.js se faltar em waha (evita Cannot find module)
 if(-not (Test-Path "$wahaDir\node_modules\whatsapp-web.js")){
@@ -56,12 +55,6 @@ if(-not $robotRunning){
   Start-Process powershell -ArgumentList "-NoExit -Command cd '$botDir'; Write-Host 'ROBO - Octo Promocoes'; node robot-v3.js"
   Start-Sleep -Seconds 2
 }
-if((-not $n8nRunning) -and ($env:USAR_N8N -eq '1')){  # n8n e opcional: so abre com USAR_N8N=1
-  Write-Host "[3/3] Abrindo n8n em outro terminal..." -ForegroundColor Cyan
-  Write-Host "  Comando: n8n start" -ForegroundColor DarkGray
-  Start-Process powershell -ArgumentList "-NoExit -Command Write-Host 'N8N - Octo Promocoes'; n8n start"
-  Start-Sleep -Seconds 3
-}
 Write-Host ""
 Write-Host "Abrindo dashboard: http://localhost:3001/painel" -ForegroundColor Cyan
 Start-Process "http://localhost:3001/painel"
@@ -69,6 +62,5 @@ Write-Host ""
 Write-Host "PRONTO!" -ForegroundColor Green
 Write-Host "  Terminal 1: Gateway - $wahaDir\gateway.js - http://localhost:3000" -ForegroundColor Cyan
 Write-Host "  Terminal 2: Robo - $botDir\robot-v3.js - http://localhost:3001/painel" -ForegroundColor Cyan
-Write-Host "  Terminal 3: n8n - http://localhost:5678 (criar conta de dono 1 vez, se for primeira vez)" -ForegroundColor Cyan
-Write-Host "  Deixe os 3 terminais abertos." -ForegroundColor Yellow
+Write-Host "  Deixe os 2 terminais abertos." -ForegroundColor Yellow
 Read-Host "Aperte Enter para sair (os terminais continuam abertos)"

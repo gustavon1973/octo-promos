@@ -7,7 +7,6 @@ Write-Host ""
 Write-Host "O que este instalador vai procurar:" -ForegroundColor Yellow
 Write-Host "  - node.exe"
 Write-Host "  - npm.cmd"
-Write-Host "  - n8n.cmd"
 Write-Host "  - chrome.exe"
 Write-Host "  - playwright, express, whatsapp-web.js, qrcode-terminal"
 Write-Host ""
@@ -72,7 +71,6 @@ function Test-Item($label, $exe, $verArgs, $extraPaths){
 }
 $hasNode = Test-Item "Node.js" "node" "--version" @()
 $hasNpm = Test-Item "NPM" "npm" "--version" @()
-$hasN8n = Test-Item "n8n" "n8n" "--version" @()
 $chromePaths = @("$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe", "C:\Program Files\Google\Chrome\Application\chrome.exe", "C:\Program Files (x86)\Google\Chrome\Application\chrome.exe")
 $hasChrome = Test-Item "Google Chrome" "chrome" "--version" $chromePaths
 Write-Host ""
@@ -86,7 +84,6 @@ Write-Host "----------------------------------------------"
 $ans = Read-Host "Instalar o que falta automaticamente? [S/n]"
 if($ans -ne "n" -and $ans -ne "N"){
   if(-not $hasNode){ Write-Host "Instalando node.exe..." -ForegroundColor Yellow; winget install OpenJS.NodeJS.LTS --accept-source-agreements --accept-package-agreements; Refresh-Path; $npmExe = Get-NpmPath; $npxExe = Get-NpxPath }
-  if(-not $hasN8n){ Write-Host "Instalando n8n..." -ForegroundColor Yellow; & $npmExe install -g n8n }
   if(-not $hasChrome){ Write-Host "Instalando chrome.exe..." -ForegroundColor Yellow; winget install Google.Chrome --accept-source-agreements --accept-package-agreements }
 }
 Write-Host ""
@@ -169,10 +166,8 @@ Write-Host "Gateway ja aberto no passo 3 (para listar grupos)" -ForegroundColor 
 Write-Host "Abrindo robo: node robot-v3.js em $botDir" -ForegroundColor Cyan
 Start-Process powershell -ArgumentList "-NoExit -Command cd '$botDir'; node robot-v3.js"
 Start-Sleep -Seconds 2
-Write-Host "Abrindo n8n: n8n start" -ForegroundColor Cyan
-Start-Process powershell -ArgumentList "-NoExit -Command n8n start"
 Start-Sleep -Seconds 3
 Write-Host "Abrindo dashboard: http://localhost:3001/painel" -ForegroundColor Cyan
 Start-Process "http://localhost:3001/painel"
-Write-Host "PRONTO! Deixe os 3 terminais abertos." -ForegroundColor Green
+Write-Host "PRONTO! Deixe os 2 terminais abertos." -ForegroundColor Green
 Read-Host "Aperte Enter para sair"

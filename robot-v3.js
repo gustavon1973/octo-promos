@@ -1,0 +1,490 @@
+
+// robot-v9.js - Dashboard + Ofertas ML (primeira oferta) + Card Local
+// Config editavel via web: http://127.0.0.1:3001/dashboard
+// Fluxo: Abre ML Ofertas -> pega 1a oferta -> Compartilhar -> meli.la -> card local -> gateway envia
+try{ require('dotenv').config(); }catch(e){ console.log('dotenv nao instalado - ok, usando variaveis padrao (nao precisa instalar)'); }
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { chromium } = require('playwright');
+const app = express();
+app.use((req,res,next)=>{ res.header('Access-Control-Allow-Origin','*'); res.header('Access-Control-Allow-Headers','Content-Type, X-Api-Key, Authorization'); res.header('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS'); if(req.method==='OPTIONS') return res.sendStatus(200); next(); });
+app.use(express.json());
+app.use(express.urlencoded({extended:true}));
+
+const CONFIG_FILE = path.join(__dirname, 'config.json');
+let config = { mode:'ofertas', limit:1, minDiscount:0, groupId:'120363431982570926@g.us', autoSend:false };
+// --- Historico persistente: nao repetir promocao ao reiniciar ---
+// fs e path ja declarados no topo, nao declarar de novo
+const HISTORY_FILE = path.join(__dirname, 'sent-history.json');
+let SENT_HISTORY = [];
+try{ if(fs.existsSync(HISTORY_FILE)){ SENT_HISTORY = JSON.parse(fs.readFileSync(HISTORY_FILE,'utf8')||'[]'); } }catch(e){ SENT_HISTORY=[]; }
+function productKey(link){ const m=String(link||'').match(/MLB-?(\d+)/i); return m?'MLB'+m[1]:String(link||''); }
+function titleKey(t){ return String(t||'').toLowerCase().replace(/[^a-z0-9à-ú]+/g,' ').trim().slice(0,60); }
+function isAlreadySent(link, title){ const k=productKey(link), t=titleKey(title); return SENT_HISTORY.some(h=>(Date.now()-new Date(h.at).getTime()) < 7*24*60*60*1000 && (productKey(h.id)===k || (t.length>=20 && titleKey(h.title)===t))); }
+function markAsSent(id, title){ SENT_HISTORY = SENT_HISTORY.filter(h=>(Date.now()-new Date(h.at).getTime()) < 7*24*60*60*1000); SENT_HISTORY.push({id, title: title||'', at: new Date().toISOString()}); try{ fs.writeFileSync(HISTORY_FILE, JSON.stringify(SENT_HISTORY,null,2)); }catch(e){} console.log('Historico salvo: '+id+' total='+SENT_HISTORY.length+' em '+HISTORY_FILE); }
+console.log('Historico carregado: '+SENT_HISTORY.length+' promocao(oes) no historico (7 dias)');
+
+try{ if(fs.existsSync(CONFIG_FILE)) config = {...config, ...JSON.parse(fs.readFileSync(CONFIG_FILE,'utf8'))}; }catch(e){}
+function saveConfig(){ fs.writeFileSync(CONFIG_FILE, JSON.stringify(config,null,2)); }
+
+const GW_KEY = process.env.API_KEY || 'octo123456';
+const CHROME_EXE = process.env.CHROME_PATH || ['C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe','C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'].find(f=>fs.existsSync(f)) || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const CHROME_FULL_COPY = 'C:\\Users\\gn717y\\dev\\bot-afiliado\\chrome-full-copy';
+const USER_DATA = (process.env.LOCALAPPDATA ? process.env.LOCALAPPDATA + '\\Google\\Chrome\\User Data' : 'C:\\Users\\gn717y\\AppData\\Local\\Google\\Chrome\\User Data');
+const _OLD_USER_DATA = 'C:\\Users\\gn717y\\dev\\bot-afiliado\\chrome-full-copy';
+const PROFILE_DIR = 'Profile 6';
+// Chrome 136+ IGNORA o controle remoto (Playwright) na pasta padrao 'User Data': o Chrome abre mas nunca navega.
+// Por isso usamos uma pasta propria (login do ML/afiliado e feito uma vez e fica salvo nela).
+const DEDICATED_USER_DATA = (process.env.LOCALAPPDATA || 'C:\\Users\\Public') + '\\OctoPromocoes\\chrome-data';
+function pickUserData(){
+  if(process.env.USER_DATA_DIR) return process.env.USER_DATA_DIR;
+  return DEDICATED_USER_DATA;
+}
+let browser=null, page=null;
+// v18: SELECAO DE PERFIL DO CHROME antes de abrir
+// Se 1 perfil -> abre ele. Se varios -> pergunta 1,2,3,4...
+const readline = require('readline');
+let CHROME_PROFILE_SELECTED = null; // ex: 'Profile 6' ou 'Default'
+let CHROME_PROFILE_LIST = [];
+function listChromeProfiles(){
+  try{
+    const userData = process.env.LOCALAPPDATA ? require('path').join(process.env.LOCALAPPDATA,'Google','Chrome','User Data') : 'C:\\Users\\gn717y\\AppData\\Local\\Google\\Chrome\\User Data';
+    const fs2 = require('fs');
+    if(!fs2.existsSync(userData)) return [];
+    const out = [];
+    const entries = fs2.readdirSync(userData, {withFileTypes:true});
+    for(const e of entries){
+      if(!e.isDirectory()) continue;
+      if(e.name==='Default' || /^Profile \d+$/.test(e.name)){
+        let name = e.name;
+        try{
+          const pref = JSON.parse(fs2.readFileSync(require('path').join(userData, e.name, 'Preferences'), 'utf8'));
+          if(pref?.profile?.name) name = pref.profile.name + ' (' + e.name + ')';
+        }catch(_){}
+        out.push({ dir: e.name, label: name });
+      }
+    }
+    return out;
+  }catch(e){ console.log('listChromeProfiles erro: ' + e.message); return []; }
+}
+function askProfileSelection(profiles){
+  return new Promise((resolve)=>{
+    console.log('\n=== SELECIONE O PERFIL DO CHROME ===');
+    profiles.forEach((p,i)=> console.log('  ' + (i+1) + ' - ' + p.label));
+    console.log('Digite o numero (1-' + profiles.length + ') e Enter:');
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    rl.question('Perfil do Chrome: ', (ans)=>{
+      rl.close();
+      const n = parseInt((ans||'').trim(),10);
+      if(n>=1 && n<=profiles.length){ resolve(profiles[n-1].dir); }
+      else { console.log('Opcao invalida, usando o primeiro perfil: ' + profiles[0].label); resolve(profiles[0].dir); }
+    });
+  });
+}
+async function ensureChromeProfile(){
+  if(CHROME_PROFILE_SELECTED) return CHROME_PROFILE_SELECTED;
+  if(process.env.CHROME_PROFILE){ CHROME_PROFILE_SELECTED = process.env.CHROME_PROFILE; return CHROME_PROFILE_SELECTED; }
+  const profiles = listChromeProfiles();
+  CHROME_PROFILE_LIST = profiles;
+  console.log('Perfis do Chrome: ' + profiles.length + ' -> ' + profiles.map(p=>p.label).join(' | '));
+  if(profiles.length===0){ CHROME_PROFILE_SELECTED='Default'; return CHROME_PROFILE_SELECTED; }
+  if(profiles.length===1){ CHROME_PROFILE_SELECTED=profiles[0].dir; console.log('So 1 perfil, abrindo: ' + profiles[0].label); return CHROME_PROFILE_SELECTED; }
+  console.log('Varios perfis - selecione no DASHBOARD em http://127.0.0.1:3001/painel (botoes 1,2,3...) - aguardando 120s');
+  for(let i=0;i<24;i++){ await new Promise(res=>setTimeout(res,5000)); if(CHROME_PROFILE_SELECTED){ console.log('Perfil selecionado no painel: ' + CHROME_PROFILE_SELECTED); return CHROME_PROFILE_SELECTED; } }
+  CHROME_PROFILE_SELECTED = await askProfileSelection(profiles);
+  return CHROME_PROFILE_SELECTED;
+}
+
+let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, query:'', groupId:'120363431982570926@g.us' };
+// --- Relampago 3x/dia, aleatorio ---
+// Gera 3 horarios aleatorios por dia (ex: 09:17, 14:42, 20:05). So nesses horarios ele faz relampago, resto e oferta normal.
+let LIGHTNING = { day:'', slots:[], sent:[] };
+function getLightningSlots(){
+  const _d=new Date(); const today=_d.getFullYear()+'-'+String(_d.getMonth()+1).padStart(2,'0')+'-'+String(_d.getDate()).padStart(2,'0');
+  if(LIGHTNING.day !== today){
+    const hours = new Set();
+    while(hours.size < 3){ hours.add(8 + Math.floor(Math.random()*14)); } // 08h-21h
+    LIGHTNING.day = today;
+    LIGHTNING.slots = [...hours].sort((a,b)=>a-b).map(h=>({ hour:h, min: Math.floor(Math.random()*60), label: String(h).padStart(2,'0')+':'+String(Math.floor(Math.random()*60)).padStart(2,'0') }));
+    // corrige label para usar o min gerado
+    LIGHTNING.slots = LIGHTNING.slots.map(s=>({ hour:s.hour, min:s.min, label: String(s.hour).padStart(2,'0')+':'+String(s.min).padStart(2,'0') }));
+    LIGHTNING.sent = [];
+    console.log('Relampago hoje ('+today+'): 3 horarios sorteados: ' + LIGHTNING.slots.map(s=>s.label).join(', '));
+  }
+  return LIGHTNING.slots;
+}
+function shouldDoLightning(){
+  const slots = getLightningSlots();
+  const now = new Date();
+  const curMin = now.getHours()*60 + now.getMinutes();
+  for(const s of slots){
+    const slotMin = s.hour*60 + s.min;
+    // Janela de 30 min a partir do horario sorteado (porque o robo roda a cada 30 min)
+    if(curMin >= slotMin && curMin < slotMin + Math.max(30, STATE.intervalMin||30) && !LIGHTNING.sent.includes(s.label)){
+      STATE.lightningLabel = s.label;
+      console.log('RELAMPAGO! Horario sorteado atingido: ' + s.label + ' - enviados hoje: ' + LIGHTNING.sent.length + '/3');
+      return true;
+    }
+  }
+  return false;
+}
+
+function log(msg){ const line='['+new Date().toLocaleString('pt-BR')+'] '+msg; console.log(line); STATE.logs.push(line); if(STATE.logs.length>200) STATE.logs.shift(); }
+function scheduleNext(){ STATE.nextRun = new Date(Date.now()+STATE.intervalMin*60000).toISOString(); }
+async function closeBrowser(){ try{ if(browser) await browser.close(); }catch(e){} browser=null; page=null; }
+async function safeEvaluate(p, fn, label){
+  for(let i=0;i<3;i++){
+    try{ try{ await p.waitForLoadState('domcontentloaded', {timeout:8000}); }catch(_){} return await p.evaluate(fn); }
+    catch(e){ console.log('safeEvaluate retry ' + (i+1) + '/3 ' + (label||'') + ': ' + e.message.slice(0,120)); if(i===2) throw e; await p.waitForTimeout(2500); }
+  }
+}
+// Copia o perfil escolhido (ex: Profile 6, ja logado no ML) para a pasta propria do robo, 1 vez.
+async function prepareProfileCopy(profileDir){
+  if(process.platform!=='win32') return;
+  const src=USER_DATA, dst=DEDICATED_USER_DATA, dstProfile=dst+'\\'+profileDir, marker=dstProfile+'\\.octo-copiado';
+  if(fs.existsSync(marker)) return;
+  if(!fs.existsSync(src+'\\'+profileDir)){ log('Perfil '+profileDir+' nao existe em '+src+' - abrindo perfil novo (faca login no ML)'); return; }
+  const cp=require('child_process');
+  const run=(c)=>{ try{ cp.execSync(c,{stdio:'ignore'}); return 0; }catch(e){ return e.status===undefined?99:e.status; } };
+  const copiar=()=>{ fs.mkdirSync(dst,{recursive:true}); try{ fs.copyFileSync(src+'\\Local State', dst+'\\Local State'); }catch(e){ log('Local State nao copiado: '+e.message.slice(0,80)); }
+    return run('robocopy "'+src+'\\'+profileDir+'" "'+dstProfile+'" /E /R:1 /W:1 /XD "Cache" "Code Cache" "GPUCache" "Service Worker" "GrShaderCache" "DawnCache" /NFL /NDL /NJH /NJS /NP'); };
+  log('Copiando o perfil '+profileDir+' (com seu login do ML) para a pasta do robo - so na 1a vez, pode levar um pouco...');
+  let code=copiar();
+  if(code>=8){ log('Copia falhou (Chrome aberto trava os arquivos). Fechando o Chrome e tentando de novo...'); run('taskkill /F /IM chrome.exe'); await new Promise(r=>setTimeout(r,3000)); code=copiar(); }
+  if(code>=8){ log('ERRO ao copiar o perfil (codigo '+code+'). Feche o Chrome e clique em Executar de novo.'); return; }
+  try{ fs.writeFileSync(marker,new Date().toISOString()); }catch(_){}
+  log('Perfil copiado. Se o ML pedir login, entre uma vez nessa janela.');
+}
+app.post('/api/resync-profile', async (req,res)=>{ try{ await closeBrowser(); if(CHROME_PROFILE_SELECTED){ fs.rmSync(DEDICATED_USER_DATA+'\\'+CHROME_PROFILE_SELECTED,{recursive:true,force:true}); } log('Perfil da pasta do robo apagado - sera copiado de novo no proximo Executar'); res.json({ok:true}); }catch(e){ res.json({ok:false,msg:e.message}); } });
+async function getPage(){
+  if(browser){
+    try{ const pages = browser.pages(); if(pages.length>0){ page = pages[pages.length-1]; if(!page.isClosed()) return page; } }catch(e){}
+  }
+  if(page && !page.isClosed()) return page;
+  const profileDir = await ensureChromeProfile();
+  let userDataDir = pickUserData();
+  try{ fs.mkdirSync(userDataDir,{recursive:true}); }catch(_){}
+  if(userDataDir===DEDICATED_USER_DATA) await prepareProfileCopy(profileDir);
+  console.log('Abrindo Chrome com perfil REAL: ' + userDataDir + ' | ' + profileDir);
+  try{
+    browser = await chromium.launchPersistentContext(userDataDir, { headless:false, executablePath: CHROME_EXE, args:['--no-first-run','--no-default-browser-check','--disable-blink-features=AutomationControlled', '--profile-directory=' + profileDir], viewport:{width:1280,height:900} });
+  }catch(e){
+    if(/already in use|existing browser session/i.test(e.message||'')){
+      console.log('Perfil ja em uso - Chrome aberto com esse perfil. Fechando o Chrome para liberar o perfil REAL com login Octo. Nao usa copia velha sem conta.');
+      try{ require('child_process').execSync('taskkill /F /IM chrome.exe', {stdio:'ignore'}); }catch(_){}
+      await new Promise(res=>setTimeout(res,3000));
+      browser = await chromium.launchPersistentContext(userDataDir, { headless:false, executablePath: CHROME_EXE, args:['--no-first-run','--no-default-browser-check','--disable-blink-features=AutomationControlled', '--profile-directory=' + profileDir], viewport:{width:1280,height:900} });
+    } else throw e;
+  }
+  const pages = browser.pages();
+  page = pages[0] || await browser.newPage();
+  try{ await page.bringToFront(); }catch(_){}
+  try{ if(page.url()==='about:blank' || page.url()===''){ console.log('Pagina veio about:blank, navegando para Ofertas... URL atual: ' + page.url()); await page.goto('https://www.mercadolivre.com.br/ofertas', {waitUntil:'domcontentloaded', timeout:30000}); } }catch(e){ console.log('goto inicial falhou: ' + e.message.slice(0,120)); }
+  try{ const u = await page.evaluate(()=>document.cookie.slice(0,80)); console.log('Cookies:', u); }catch(e){}
+  return page;
+}
+
+function toNum(s){ if(!s) return 0; return parseFloat(String(s).replace(/\./g,'').replace(',','.').replace('R$','').trim())||0; }
+function fmt(n){ return n.toLocaleString('pt-BR',{minimumFractionDigits:2, maximumFractionDigits:2}); }
+
+async function gotoWithRetry(p, url, label){
+  for(let i=0;i<3;i++){
+    try{
+      console.log('Navegando [' + (label||'') + '] tentativa ' + (i+1) + '/3 -> ' + url);
+      await p.goto(url, {waitUntil:'domcontentloaded', timeout:60000});
+      await p.waitForTimeout(2000);
+      console.log('Pagina atual apos goto: ' + p.url() + ' | titulo: ' + await p.title().catch(()=> ''));
+      if(p.url() && p.url()!=='about:blank') return true;
+      console.log('Ainda about:blank, tentando de novo...');
+    }catch(e){ console.log('goto falhou tentativa ' + (i+1) + ': ' + e.message.slice(0,150)); await p.waitForTimeout(2000); }
+  }
+  console.log('ERRO: nao consegui sair do about:blank para ' + url + ' - Chrome abriu mas nao navegou');
+  return false;
+}
+async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undefined) STATE.query=queryOverride; STATE.lastRun=new Date().toISOString(); scheduleNext(); log('Scan iniciado - query: '+(STATE.query||'(vazio = 1a oferta)')); await closeBrowser();
+  const p = await getPage();
+  const nicho = (STATE.query||'').trim();
+  // MLB1276 = Esportes e Fitness
+  const searchUrl = 'https://www.mercadolivre.com.br/ofertas' + (nicho ? '?category=MLB1276' : '');
+  STATE.isLightning = shouldDoLightning();
+  log('Nicho: ' + (nicho||'Todas as ofertas') + ' | Relampagos hoje: ' + getLightningSlots().map(s=>s.label).join(', ') + ' | Ja enviados: ' + LIGHTNING.sent.length + '/3');
+  await gotoWithRetry(p, searchUrl, 'Ofertas ML');
+  await p.waitForTimeout(3000);
+  if(nicho){
+    // procura o texto em QUALQUER elemento (a lista do ML nem sempre usa link/botao), esperando ate 25s carregar
+    const marcar = (alvo) => {
+      const norm = t => String(t||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\(\s*[\d.]+\s*\)/g,'').replace(/\s+/g,' ').trim().toLowerCase();
+      const achados = [...document.body.querySelectorAll('*')].filter(e => !['SCRIPT','STYLE','OPTION'].includes(e.tagName) && norm(e.textContent) === norm(alvo));
+      if(!achados.length) return false;
+      const el = achados[achados.length-1]; // o mais interno
+      (el.closest('a, button, label, [role="button"], [role="link"]') || el).setAttribute('data-octo-cat','1');
+      return true;
+    };
+    let achou = false;
+    for(let t=0; t<12 && !achou; t++){
+      achou = await p.evaluate(marcar, nicho).catch(()=>false);
+      if(!achou){ await p.mouse.wheel(0,600).catch(()=>{}); await p.waitForTimeout(2000); }
+    }
+    if(!achou){
+      try{ await p.screenshot({path:path.join(__dirname,'debug-categoria.png'), fullPage:true}); }catch(e){}
+      throw new Error('Categoria "'+nicho+'" nao encontrada. Pagina aberta: '+p.url()+' (print em bot-afiliado/debug-categoria.png)');
+    }
+    const antes = p.url();
+    const alvo = p.locator('[data-octo-cat]').first();
+    try{ await alvo.click({timeout:5000}); }catch(e){ await alvo.evaluate(el=>el.click()); }
+    await p.waitForTimeout(6000);
+    if(p.url() === antes){
+      try{ await p.screenshot({path:path.join(__dirname,'debug-categoria.png'), fullPage:true}); }catch(e){}
+      throw new Error('Cliquei em "'+nicho+'" mas a pagina nao mudou (print em bot-afiliado/debug-categoria.png)');
+    }
+    log('Categoria aberta: ' + nicho + ' -> ' + p.url());
+  }
+  if(STATE.isLightning){
+    // filtro de relampago direto na URL, mantendo a categoria
+    const u = new URL(p.url()); u.hash=''; u.searchParams.set('promotion_type','lightning');
+    await gotoWithRetry(p, u.toString(), 'Oferta relampago');
+    await p.waitForTimeout(4000);
+    if(await p.locator('a[href*="MLB"]').count() > 0) log('Filtro Oferta relampago aplicado');
+    else { STATE.isLightning = false; u.searchParams.delete('promotion_type'); await gotoWithRetry(p, u.toString(), 'Ofertas'); log('Sem oferta relampago agora - enviando oferta normal'); }
+  }
+  const baseUrl = p.url();
+  // coleta os cards carregados na pagina (aceita MLB-123 e /p/MLB123)
+  const coletar = () => p.evaluate(()=>{
+    const out=[]; const seen=new Set();
+    for(const a of document.querySelectorAll('a[href*="MLB"]')){
+      const href=(a.href||'').split('#')[0].split('?')[0];
+      const m = href.match(/MLB-?(\d{6,})/i); if(!m) continue;
+      if(href.includes('/l/') || /\/(noindex|categorias)\//.test(href)) continue;
+      if(!a.closest('.ui-search-result, .poly-card, li, .andes-card')) continue;
+      const title=(a.getAttribute('title')||a.innerText||'').replace(/\s+/g,' ').trim().slice(0,120);
+      if(title.length<8) continue;               // link so da foto: espera o link do titulo
+      if(seen.has(m[1])) continue; seen.add(m[1]);
+      out.push({ title, link: href });
+      if(out.length>=60) break;
+    }
+    return out;
+  });
+  let items=[], unsent=[];
+  for(let pg=1; pg<=6 && !unsent.length; pg++){
+    if(pg>1){ const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
+    try{ await p.waitForSelector('a[href*="MLB"]', {timeout:10000}); }catch(e){}
+    for(let k=0;k<8;k++){ await p.mouse.wheel(0,1200).catch(()=>{}); await p.waitForTimeout(1200); }   // carrega os cards (rolagem infinita)
+    console.log('Pagina:', await p.title());
+    items = await coletar();
+    unsent = items.filter(it => !isAlreadySent(it.link, it.title));
+    log('Pagina '+pg+': '+items.length+' ofertas, '+unsent.length+' novas');
+    if(!items.length) break;
+  }
+  if(!items.length) throw new Error('Nenhuma oferta achada na pagina - ML pode ter mudado o layout ou bloqueado');
+  if(!unsent.length) throw new Error('Nenhuma oferta nova: todas ja foram enviadas nos ultimos 7 dias (verifiquei 6 paginas)');
+  const pool = unsent;
+  // Embaralha o pool e pega um aleatorio entre os 10 primeiros nao enviados
+  const shuffled = [...pool].sort(()=>Math.random()-0.5);
+  const first = shuffled[0];
+  STATE.lastLink = first.link; console.log('Sorteio: ' + items.length + ' ofertas, ' + unsent.length + ' nao enviadas, sorteado: ' + (first.title||first.link));
+  // Abre oferta sorteada pra pegar preco real
+  await p.goto(first.link, { waitUntil:'domcontentloaded', timeout:60000 });
+  await p.waitForTimeout(5000);
+  const detail = await p.evaluate(()=>{
+    const title = document.querySelector('h1')?.innerText||'';
+    // Preco do PRODUTO PRINCIPAL, nao do primeiro da pagina (relacionados)
+    // Ordem: 1) .ui-pdp-price (bloco principal) 2) .andes-money-amount--large 3) perto do h1
+    // Preco ATUAL x ANTIGO: o 1o valor do bloco e o preco antigo riscado, entao separamos por tipo
+    const toN = t => parseFloat(String(t||'').replace(/[^0-9,]/g,'').replace(',','.'))||0;
+    const moneyTxt = m => { const f=m.querySelector('.andes-money-amount__fraction'); if(!f) return ''; const c=m.querySelector('.andes-money-amount__cents'); return f.innerText.trim()+(c?','+c.innerText.trim():''); };
+    const h1 = document.querySelector('h1');
+    const pdp = document.querySelector('.ui-pdp-price') || (h1 && (h1.closest('.ui-pdp-container__row')||h1.closest('div'))?.parentElement) || document;
+    const isPrev = m => m.classList.contains('andes-money-amount--previous') || !!m.closest('s,del,[class*="previous"]') || /^\s*antes/i.test(m.getAttribute('aria-label')||'');
+    const isOther = m => !!m.closest('[class*="installment"],[class*="subtitle"],[class*="coupon"],[class*="pill"],[class*="cashback"],[class*="payment"]') || m.classList.contains('andes-money-amount--compact') && !!m.closest('[class*="second-line"] [class*="subtitle"]');
+    let all = [...pdp.querySelectorAll('.andes-money-amount')].filter(m=>m.querySelector('.andes-money-amount__fraction'));
+    if(!all.length) all = [...document.querySelectorAll('.andes-money-amount')].filter(m=>m.querySelector('.andes-money-amount__fraction'));
+    const prevEl = all.find(isPrev);
+    const cands = all.filter(m=>!isPrev(m) && !isOther(m));
+    let priceTxt = cands.length ? moneyTxt(cands[0]) : '';
+    let oldTxt = prevEl ? moneyTxt(prevEl).replace(/[^0-9,]/g,'') : '';
+    // sanidade: preco atual nunca pode ser >= antigo; tenta outro candidato menor
+    if(oldTxt && priceTxt && toN(priceTxt) >= toN(oldTxt)){
+      const menor = cands.map(moneyTxt).filter(t=>toN(t)>0 && toN(t) < toN(oldTxt)).sort((x,y)=>toN(y)-toN(x))[0];
+      if(menor) priceTxt = menor; else oldTxt = '';
+    }
+    let offTxt = '';
+    const offEls = [...pdp.querySelectorAll('*')].filter(e => /\d+\s*%\s*OFF/i.test(e.innerText||'') && (e.innerText||'').length < 20).sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length);
+    if(offEls.length){ const mm=(offEls[0].innerText||'').match(/(\d+)\s*%\s*OFF/i); if(mm) offTxt = mm[1]+'% OFF'; }
+    return { title, priceTxt, oldTxt, offTxt };
+  });
+  console.log('Preco produto principal: ' + detail.title + ' | agora=' + detail.priceTxt + ' | antes=' + detail.oldTxt + ' | ' + detail.offTxt);
+  const offNum = parseInt((detail.offTxt||'').match(/(\d+)%/)?.[1]||'0',10)||0;
+  return { title: detail.title||first.title, link: first.link, priceNowNum: toNum(detail.priceTxt), priceOldNum: toNum(detail.oldTxt), discountPercent: offNum, isLightning: !!STATE.isLightning };
+}
+
+function withTimeout(promise, ms, msg){ let t; return Promise.race([promise, new Promise((_,rej)=>{ t=setTimeout(()=>rej(new Error(msg)),ms); })]).finally(()=>clearTimeout(t)); }
+async function getAffiliateLinkFromML(productLink, attempt=0){
+  STATE.lastImage = '';
+  try{ return await withTimeout(getAffiliateLinkFromMLInner(productLink, attempt), 120000, 'Gerar link do ML demorou mais de 2 min (travou) - veja bot-afiliado/debug-compartilhar.png'); }
+  catch(e){ try{ if(page) await page.screenshot({path:path.join(__dirname,'debug-compartilhar.png')}); }catch(_){} throw e; }
+}
+async function getAffiliateLinkFromMLInner(productLink, attempt=0){ if(typeof productLink==='object' && productLink){ productLink = productLink.link || productLink.url || productLink.offer?.link || productLink; } if(typeof productLink!=='string' || !productLink){ throw new Error('Link do produto vazio - scan retornou sem link'); }
+  let p = await getPage();
+  try{ await p.goto(productLink, { waitUntil:'domcontentloaded', timeout:60000 }); }catch(e){ console.log('goto retry, pegando aba nova...'); p = await getPage(); await p.goto(productLink, { waitUntil:'domcontentloaded', timeout:60000 }); }
+  try{ await p.waitForLoadState('domcontentloaded', {timeout:10000}); }catch(e){}
+  p = await getPage();
+  await p.waitForTimeout(5000);
+  try{ STATE.lastImage = await p.locator('meta[property="og:image"]').first().getAttribute('content',{timeout:5000}) || ''; }catch(e){ console.log('Imagem do produto nao encontrada'); }
+  const shareBtn = p.locator('button:has-text("Compartilhar"), [aria-label*="Compartilhar"]');
+  if(await shareBtn.count()>0){ await shareBtn.first().click(); await p.waitForTimeout(2500); }
+  else {
+    // Se nao achou Compartilhar, pode estar deslogado - tira print do estado
+    const isLogged = await p.evaluate(()=>document.body.innerText.includes('Octo')||document.body.innerText.includes('Olá'));
+    throw new Error('Botao Compartilhar nao achado. Logado como Octo? '+isLogged+' - Verifica Chrome: tem que aparecer Octo no canto superior');
+  }
+  await p.waitForTimeout(2000);
+  // Pega o link do popup Compartilhar: (1) texto/campo perto do botao, (2) captura o que o botao "Link do produto" copia, (3) clipboard
+  const extractMeli = (fr)=> fr.evaluate(()=>{
+    const re=/https:\/\/meli\.la\/[A-Za-z0-9_-]+/;
+    for(const i of document.querySelectorAll('input,textarea')){ const m=(i.value||'').match(re); if(m) return m[0]; }
+    const btn=document.querySelector('[data-testid="copy-button__label_link"]');
+    let n=btn; for(let k=0;k<6&&n;k++){ n=n.parentElement; if(!n) break; const t=(n.innerText||'')+' '+[...n.querySelectorAll('input')].map(i=>i.value).join(' '); const m=t.match(re); if(m) return m[0]; }
+    const m=document.body.innerText.match(re); return m?m[0]:'';
+  });
+  let meli='';
+  try{ if(p.context) await p.context().grantPermissions(['clipboard-read','clipboard-write']); }catch(e){ console.log('grantPermissions:', String(e.message).slice(0,80)); }
+  const L=(m)=>console.log('[link] '+m);
+  const reMeli=/https:\/\/meli\.la\/[A-Za-z0-9_-]+/;
+  L('popup aberto - procurando o link (locators)...');
+  try{ const inp=p.locator('input[value*="meli.la"]').first(); if(await inp.count()>0){ const v=await inp.inputValue({timeout:4000}); const m=(v||'').match(reMeli); if(m) meli=m[0]; L('via input: '+meli); } }catch(e){ L('input falhou: '+String(e.message).slice(0,70)); }
+  if(!meli){ try{ const t=p.getByText(reMeli).first(); if(await t.count()>0){ const txt=await t.innerText({timeout:4000}); const m=(txt||'').match(reMeli); if(m) meli=m[0]; L('via texto visivel: '+meli); } }catch(e){ L('texto falhou: '+String(e.message).slice(0,70)); } }
+  const frames = p.frames ? p.frames() : [p];
+  if(!meli){ for(const fr of frames){ try{ meli = await withTimeout(extractMeli(fr),4000,'timeout frame'); }catch(_){} if(meli) break; } }
+  console.log('meli via texto:', meli);
+  if(!meli){
+    for(const fr of frames){ try{ await fr.evaluate(()=>{ window.__copied=''; if(!window.__hooked){ window.__hooked=true; if(navigator.clipboard&&navigator.clipboard.writeText){ const o=navigator.clipboard.writeText.bind(navigator.clipboard); navigator.clipboard.writeText=(t)=>{ window.__copied=String(t); return o(t).catch(()=>{}); }; } document.addEventListener('copy',()=>{ try{ if(!window.__copied) window.__copied=String(document.getSelection()); }catch(e){} }); } }); }catch(_){} }
+    let clicked=false;
+    for(const fr of frames){
+      for(const sel of ['[data-testid="copy-button__label_link"]','button[aria-label="Link do produto"]','button.textfield-link__button']){
+        const l=fr.locator(sel);
+        if(await l.count()>0){
+          try{ await l.first().click({timeout:5000}); clicked=true; console.log('Cliquei no botao copiar link do produto via', sel); }
+          catch(e){ console.log('click normal falhou ('+sel+'), tentando force'); try{ await l.first().click({force:true,timeout:3000}); clicked=true; }catch(_){} }
+          break;
+        }
+      }
+      if(clicked) break;
+    }
+    if(!clicked){ try{ await p.getByText('Link do produto',{exact:true}).first().locator('xpath=following::button[1]').click({timeout:4000}); clicked=true; L('cliquei no 1o botao copiar depois do rotulo Link do produto'); }catch(e){ L('click por proximidade falhou: '+String(e.message).slice(0,70)); } }
+    L('clicou no botao copiar? '+clicked);
+    await p.waitForTimeout(1500);
+    for(const fr of frames){ try{ const c=await withTimeout(fr.evaluate(()=>window.__copied||''),4000,'timeout'); const m=(c||'').match(/https?:\/\/\S+/); if(m){ meli=m[0]; break; } }catch(_){} }
+    console.log('meli via captura do botao copiar:', meli);
+    if(!meli){ try{ const c=await p.evaluate(()=>navigator.clipboard.readText().catch(()=>'')); const m=(c||'').match(/https?:\/\/\S+/); if(m) meli=m[0]; }catch(_){} console.log('meli via clipboard:', meli); }
+    if(!meli){ for(const fr of frames){ try{ meli=await extractMeli(fr); }catch(_){} if(meli) break; } }
+  }
+  if(!meli){ try{ await p.screenshot({path:path.join(__dirname,'debug-compartilhar.png')}); }catch(_){} throw new Error('Popup abriu mas nao achei o link do produto (print salvo em bot-afiliado/debug-compartilhar.png)'); }
+  console.log('ML afiliado:', meli);
+  return meli;
+}
+function buildCardLocal(offer, meliLink){
+  const oldTxt = offer.priceOldNum ? `~de R$ ${fmt(offer.priceOldNum)}~\n` : '';
+  const base = `${offer.title}\n\n${oldTxt}➡por R$ ${fmt(offer.priceNowNum)} 🚨\n\n🔗 link promocional:\n${meliLink}\n\n_*Promoção sujeita a alteração a qualquer momento*_`;
+  if(offer.isLightning){
+    return `🚨🚨🚨 OFERTA RELÂMPAGO 🚨🚨🚨\n\n⚡ TEMPO LIMITADO - ACABA A QUALQUER MOMENTO ⚡\n\n${base}\n\n🚨 CORRE QUE É RELÂMPAGO - SÓ ENQUANTO DURAR O ESTOQUE 🚨`;
+  }
+  return base;
+}
+
+// Dashboard HTML
+app.get('/dashboard', (req,res)=>res.redirect('/painel'));
+app.get('/dashboard-antigo', (req,res)=>{
+  res.send(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>Painel Octo - V9</title><style>body{font-family:Arial;max-width:600px;margin:40px auto;padding:20px}input,select{width:100%;padding:10px;margin:8px 0}button{background:#3483fa;color:#fff;border:0;padding:12px 20px;border-radius:8px;cursor:pointer;font-size:16px} .card{background:#f5f5f5;padding:16px;border-radius:12px;margin-top:16px}</style></head><body>
+  <h1>🛒 Painel Octo Promoções - V9</h1><p>Edita aqui, sem mexer em código. Depois clica em Salvar.</p>
+  <form method="POST" action="/config">
+  <label>Modo</label><select name="mode"><option value="ofertas" ${config.mode==='ofertas'?'selected':''}>Ofertas - 1a oferta da página /ofertas</option><option value="busca" ${config.mode==='busca'?'selected':''}>Busca por texto</option></select>
+  <label>Texto da busca (só se modo=busca)</label><input name="query" value="${config.query||'tenis corrida'}" />
+  <label>Quantas ofertas pegar</label><input name="limit" type="number" value="${config.limit}" />
+  <label>Desconto mínimo % (0 = qualquer)</label><input name="minDiscount" type="number" value="${config.minDiscount}" />
+  <label>ID do grupo WhatsApp</label><input name="groupId" value="${config.groupId}" />
+  <button>💾 Salvar Config</button></form>
+  <div class="card"><h3>Teste rápido</h3><a href="/test-offer" target="_blank"><button type="button">▶ Testar 1a Oferta Agora</button></a><p>Vai abrir o Chrome, pegar a 1a oferta de /ofertas, gerar meli.la e card local.</p></div>
+  <div class="card"><h3>Config atual</h3><pre>${JSON.stringify(config,null,2)}</pre></div>
+  </body></html>`);
+});
+app.post('/config', (req,res)=>{ config={...config, mode:req.body.mode, query:req.body.query, limit:parseInt(req.body.limit)||1, minDiscount:parseInt(req.body.minDiscount)||0, groupId:req.body.groupId}; saveConfig(); res.redirect('/dashboard'); });
+app.get('/config', (req,res)=>res.json(config));
+app.get('/health',(req,res)=>res.json({ok:true,version:'v25-alterna-ofertas', config}));
+app.get('/test-offer', async(req,res)=>{
+  try{
+    const offer = await getFirstOfferFromOfertas((req.body && req.body.query!==undefined) ? req.body.query : (req.query && req.query.query!==undefined ? req.query.query : undefined));
+    const meli = await getAffiliateLinkFromML(offer.link);
+    const cardText = buildCardLocal(offer, meli);
+    res.json({ ok:true, offer, meli, cardText });
+  }catch(e){ res.status(500).json({ ok:false, error:e.message }); }
+});
+app.post('/scan-offers', async(req,res)=>{
+  try{
+    const offer = await getFirstOfferFromOfertas((req.body && req.body.query!==undefined) ? req.body.query : (req.query && req.query.query!==undefined ? req.query.query : undefined));
+    res.json([offer]); // n8n espera array
+  }catch(e){ console.error(e); res.status(500).json({error:e.message}); }
+});
+app.post('/convert-card', async(req,res)=>{ if(Array.isArray(req.body)) req.body=req.body[0]||{}; if(req.body && req.body.offer) req.body={...req.body.offer, ...req.body}; if(req.body && !req.body.link && req.body.url) req.body.link=req.body.url;
+  try{
+    const {link, title, priceNowNum, priceOldNum, discountPercent}=req.body||{};
+    let meli; try{ meli = await getAffiliateLinkFromML(link); }catch(e){ if(String(e.message).includes('detached')){ console.log('Detached Frame, tentando de novo...'); page=null; meli = await getAffiliateLinkFromML(link); } else throw e; }
+    const cardText = buildCardLocal({title, priceNowNum, priceOldNum, discountPercent, isLightning: req.body.isLightning || STATE.isLightning}, meli);
+    res.json({ cardText, affiliateLink: meli, title, imageUrl: STATE.lastImage });
+  }catch(e){ console.error(e); res.status(500).json({error:e.message}); }
+});
+
+const DASHBOARD_HTML_FILE = path.join(__dirname, 'painel.html');
+app.get('/painel', (req,res)=>{ res.setHeader('Content-Type','text/html; charset=utf-8'); res.send(fs.readFileSync(DASHBOARD_HTML_FILE,'utf8')); });
+// --- Dashboard API v15 ---
+app.get('/api/profiles', (req,res)=>{ res.json({ ok:true, profiles: CHROME_PROFILE_LIST.length?CHROME_PROFILE_LIST:listChromeProfiles(), selected: CHROME_PROFILE_SELECTED }); });
+app.post('/api/select-profile', express.json(), (req,res)=>{ const sel = (req.body && (req.body.profile || req.body.dir)) || ''; if(!sel) return res.json({ok:false}); CHROME_PROFILE_SELECTED = sel; console.log('Perfil selecionado no painel: ' + sel); res.json({ok:true, profile: sel}); });
+app.get('/api/test-chrome', async (req,res)=>{ try{ const p = await getPage(); await gotoWithRetry(p, 'https://www.mercadolivre.com.br/ofertas', 'Teste Chrome ML'); res.json({ok:true, url: p.url(), title: await p.title()}); }catch(e){ res.json({ok:false, msg:e.message}); } });
+app.get('/api/status', (req,res)=>{ const now=Date.now(); const next=STATE.nextRun?new Date(STATE.nextRun).getTime():0; const remainMs=Math.max(0,next-now); const remainMin=Math.floor(remainMs/60000); const remainSec=Math.floor((remainMs%60000)/1000); res.json({ ok:true, running:RUNNING, auto:AUTO, robot:'online', lastRun:STATE.lastRun, nextRun:STATE.nextRun, remainMin, remainSec, remainText: remainMs>0 ? remainMin+'min '+remainSec+'s' : 'agora', lastOffer:STATE.lastOffer, intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
+app.get('/api/gateway-status', async (req,res)=>{ try{ const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{'X-Api-Key':GW_KEY}}); res.json({ online: r.ok, status: r.status }); }catch(e){ try{ const r2=await fetch('http://127.0.0.1:3000/'); res.json({ online: r2.ok }); }catch(e2){ res.json({ online:false }); } } });
+app.get('/api/logs', (req,res)=>{ res.json({ logs: STATE.logs.slice(-100) }); });
+app.get('/api/config', (req,res)=>{ res.json({ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
+app.post('/api/config', (req,res)=>{ if(req.body.intervalMin) STATE.intervalMin=Number(req.body.intervalMin); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.groupId) STATE.groupId=req.body.groupId; scheduleNext(); res.json({ ok:true, config:{ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }, nextRun:STATE.nextRun }); });
+async function runFlowHandler(req,res){
+  if(req.body){ if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.intervalMin){ const n=Number(req.body.intervalMin); if(n>0) STATE.intervalMin=n; } if(req.body.groupId) STATE.groupId=req.body.groupId; }
+  // v21: dashboard executa fluxo completo DIRETO, sem precisar de webhook no n8n
+  // n8n continua so para automatico de 30min, nao precisa mexer nele
+  STATE.lastRun=new Date().toISOString(); scheduleNext();
+  log('Dashboard: executando fluxo completo direto (sem n8n)');
+  try{
+    const scanRes = await fetch('http://127.0.0.1:3001/scan-offers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({query:STATE.query})});
+    const scan = await scanRes.json();
+    log('Scan: '+(scan.title||scan.error||'ok'));
+    if(!scanRes.ok) return res.json({ok:false, msg:'Scan falhou: '+(scan.error||scanRes.status)});
+    const convPayload = scan.offer || (Array.isArray(scan)?scan[0]:scan) || scan; const convRes = await fetch('http://127.0.0.1:3001/convert-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({link: convPayload.link||convPayload.url, title: convPayload.title, priceNowNum: convPayload.priceNowNum, priceOldNum: convPayload.priceOldNum})});
+    const conv = await convRes.json();
+    log('Card: '+(conv.cardText?conv.cardText.slice(0,80):conv.error||'ok'));
+    if(!convRes.ok) return res.json({ok:false, msg:'Card falhou: '+(conv.error||convRes.status)});
+    if(!conv.imageUrl){ try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} log('Oferta sem imagem - NAO enviada'); return res.json({ok:false, msg:'Oferta sem imagem, nao enviei. Sera sorteada outra na proxima.'}); }
+    log('Card pronto, aguardando 5s antes de enviar...'); await new Promise(r=>setTimeout(r,5000));
+    let sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(60000),body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})});
+    let sendTxt = await sendRes.text(); if(sendTxt.includes('detached') || sendRes.status===500){ log('Gateway detached, esperando 5s e tentando de novo...'); await new Promise(r=>setTimeout(r,5000)); sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})}); sendTxt = await sendRes.text(); log('Retry envio gateway: '+sendRes.status); }
+    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} }
+    if(!sendRes.ok) return res.json({ok:false, msg:'Gateway falhou: '+sendTxt.slice(0,200)+' - verifique se gateway esta rodando'});
+    STATE.lastOffer = conv.title||scan.title||'';
+    return res.json({ok:true, msg:'Enviado direto pelo dashboard! Veja o grupo.', title:STATE.lastOffer});
+  }catch(e){ log('Erro fluxo direto: '+e.message); return res.json({ok:false, msg:'Erro: '+e.message}); }
+}
+let RUNNING=false;
+app.post('/api/run-n8n', async (req,res)=>{
+  if(RUNNING) return res.json({ok:false, msg:'Ja tem uma execucao em andamento - aguarde terminar'});
+  RUNNING=true; try{ await runFlowHandler(req,res); } finally{ RUNNING=false; scheduleNext(); }
+});
+
+// --- Agendador interno: roda sozinho a cada STATE.intervalMin (sem n8n) ---
+let AUTO = process.env.AUTO_RUN !== '0';
+app.post('/api/auto', (req,res)=>{ AUTO = (req.body && req.body.on!==undefined) ? !!req.body.on : !AUTO; if(AUTO) scheduleNext(); log('Agendador automatico: '+(AUTO?'LIGADO':'PAUSADO')); res.json({ok:true, auto:AUTO, nextRun:STATE.nextRun}); });
+setInterval(()=>{
+  if(!AUTO || RUNNING || !STATE.nextRun) return;
+  if(Date.now() >= new Date(STATE.nextRun).getTime()){
+    log('Agendador: hora de rodar (a cada '+STATE.intervalMin+' min)');
+    fetch('http://127.0.0.1:3001/api/run-n8n',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(e=>log('Agendador falhou: '+e.message));
+  }
+}, 15000);
+app.post('/api/run-now', async (req,res)=>{ log('Run manual - executando fluxo completo'); try{ const fwd = await fetch('http://127.0.0.1:3001/api/run-n8n',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(req.body||{})}); const j = await fwd.json(); return res.json(j); }catch(e){ return res.json({ok:false, msg:e.message}); } });
+app.listen(3001, '127.0.0.1', ()=>{ console.log('ROBO v23 - painel em http://localhost:3001/painel | agendador automatico: '+(AUTO?'LIGADO':'PAUSADO')); if(AUTO){ scheduleNext(); console.log('Primeiro run automatico em ~'+STATE.intervalMin+' min (ou clique em Executar Agora)'); } });
