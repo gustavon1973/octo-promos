@@ -44,17 +44,6 @@ client.on('ready', () => console.log('✅ GATEWAY PRONTO - WORKING'));
 client.on('authenticated', () => console.log('✅ Autenticado'));
 client.on('auth_failure', (m) => console.log('❌ Falha auth', m));
 
-client.on('message', async (msg) => {
-  console.log(`Mensagem de ${msg.from}: ${msg.body}`);
-  try {
-    await fetch('http://127.0.0.1:5678/webhook/waha-ml', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ event: 'message', payload: { from: msg.from, body: msg.body, fromMe: msg.fromMe } })
-    });
-  } catch(e){ console.log('n8n ainda não está ouvindo, tudo bem'); }
-});
-
 let isRestarting=false;
 async function restartClient(){
   if(isRestarting) return; isRestarting=true;
