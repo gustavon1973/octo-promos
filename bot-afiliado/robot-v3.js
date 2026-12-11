@@ -1,7 +1,7 @@
 
 // robot-v9.js - Dashboard + Ofertas ML (primeira oferta) + Card Local
 // Config editavel via web: http://127.0.0.1:3001/dashboard
-// Fluxo: Abre ML Ofertas -> pega 1a oferta -> Compartilhar -> meli.la -> card local -> n8n manda
+// Fluxo: Abre ML Ofertas -> pega 1a oferta -> Compartilhar -> meli.la -> card local -> gateway envia
 try{ require('dotenv').config(); }catch(e){ console.log('dotenv nao instalado - ok, usando variaveis padrao (nao precisa instalar)'); }
 const express = require('express');
 const fs = require('fs');
@@ -248,42 +248,36 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     if(await p.locator('a[href*="MLB"]').count() > 0) log('Filtro Oferta relampago aplicado');
     else { STATE.isLightning = false; u.searchParams.delete('promotion_type'); await gotoWithRetry(p, u.toString(), 'Ofertas'); log('Sem oferta relampago agora - enviando oferta normal'); }
   }
-  await p.waitForTimeout(5000); try{ await p.waitForSelector('a.ui-search-link, a[href*="MLB-"]', {timeout:8000}); }catch(e){} await p.evaluate(()=>{ window.scrollTo(0,800); }); await p.waitForTimeout(2000);
-  // Loga se pediu login? Mostra titulo
-  console.log('Pagina:', await p.title());
-  const items = await p.evaluate(()=>{
-    // v24: SO link dentro de CARD de produto - ignora banner/categoria
-    // Busca: card tem .ui-search-result ou .poly-card, link tem MLB-
-    let links = [...document.querySelectorAll('a.ui-search-link, a.poly-component__title, a[href*="MLB-"]')].filter(a=>{
-      const href=(a.href||'');
-      if(!href.includes('MLB-')) return false;
-      if(href.includes('/l/')) return false;
-      // Tem que estar dentro de um card de produto, nao banner
-      const card = a.closest('.ui-search-result, .poly-card, li, .andes-card');
-      if(!card) return false;
-      // Categoria / loja nao tem preco, produto tem
-      return true;
-    });
-    // Deduplica por href
-    const seen=new Set(); const out=[];
-    for(const a of links){
-      const href=a.href.split('#')[0].split('?')[0]; if(!href.includes('MLB-')) continue; if(href.includes('/l/')) continue; if(href.includes('/saude/suplementos') && !href.includes('/p/') && !href.includes('produto')) continue;
-      if(seen.has(href)) continue; seen.add(href);
-      const card = a.closest('div, li')||a;
-      const title = (a.getAttribute('title')||a.innerText||'').trim().slice(0,120);
-      if(title.length<5) continue;
-      // Preco perto do link
-      const container = a.closest('li, div')?.parentElement?.innerText||'';
+  const baseUrl = p.url();
+  // coleta os cards carregados na pagina (aceita MLB-123 e /p/MLB123)
+  const coletar = () => p.evaluate(()=>{
+    const out=[]; const seen=new Set();
+    for(const a of document.querySelectorAll('a[href*="MLB"]')){
+      const href=(a.href||'').split('#')[0].split('?')[0];
+      const m = href.match(/MLB-?(\d{6,})/i); if(!m) continue;
+      if(href.includes('/l/') || /\/(noindex|categorias)\//.test(href)) continue;
+      if(!a.closest('.ui-search-result, .poly-card, li, .andes-card')) continue;
+      const title=(a.getAttribute('title')||a.innerText||'').replace(/\s+/g,' ').trim().slice(0,120);
+      if(title.length<8) continue;               // link so da foto: espera o link do titulo
+      if(seen.has(m[1])) continue; seen.add(m[1]);
       out.push({ title, link: href });
-      if(out.length>=40) break;
+      if(out.length>=60) break;
     }
     return out;
   });
-  console.log(`Ofertas achadas: ${items.length}`, items.slice(0,3));
-  if(items.length===0) throw new Error('Nenhuma oferta achada em /ofertas - ML pode ter mudado layout ou bloqueado');
-  // v12: ALEATORIO + historico - nao pega sempre items[0]
-  const unsent = items.filter(it => !isAlreadySent(it.link, it.title));
-  if(!unsent.length) throw new Error('Nenhuma oferta nova: todas ja foram enviadas nos ultimos 7 dias');
+  let items=[], unsent=[];
+  for(let pg=1; pg<=6 && !unsent.length; pg++){
+    if(pg>1){ const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
+    try{ await p.waitForSelector('a[href*="MLB"]', {timeout:10000}); }catch(e){}
+    for(let k=0;k<8;k++){ await p.mouse.wheel(0,1200).catch(()=>{}); await p.waitForTimeout(1200); }   // carrega os cards (rolagem infinita)
+    console.log('Pagina:', await p.title());
+    items = await coletar();
+    unsent = items.filter(it => !isAlreadySent(it.link, it.title));
+    log('Pagina '+pg+': '+items.length+' ofertas, '+unsent.length+' novas');
+    if(!items.length) break;
+  }
+  if(!items.length) throw new Error('Nenhuma oferta achada na pagina - ML pode ter mudado o layout ou bloqueado');
+  if(!unsent.length) throw new Error('Nenhuma oferta nova: todas ja foram enviadas nos ultimos 7 dias (verifiquei 6 paginas)');
   const pool = unsent;
   // Embaralha o pool e pega um aleatorio entre os 10 primeiros nao enviados
   const shuffled = [...pool].sort(()=>Math.random()-0.5);
