@@ -1,0 +1,14 @@
+{
+  "name": "octo-promocoes",
+  "version": "17.0.0",
+  "description": "Robo Octo Promocoes - ML + WhatsApp",
+  "main": "robot-v3.js",
+  "scripts": {
+    "start": "node robot-v3.js"
+  },
+  "dependencies": {
+    "playwright": "latest",
+    "express": "latest",
+    "dotenv": "latest"
+  }
+}

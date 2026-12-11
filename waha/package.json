@@ -1,0 +1,14 @@
+{
+  "name": "octo-gateway",
+  "version": "17.0.0",
+  "description": "Gateway WhatsApp Octo",
+  "main": "gateway.js",
+  "scripts": {
+    "start": "node gateway.js"
+  },
+  "dependencies": {
+    "whatsapp-web.js": "latest",
+    "express": "latest",
+    "qrcode-terminal": "latest"
+  }
+}

@@ -1,0 +1,155 @@
+{
+  "name": "Octo Promocoes V10 Webhook + Schedule",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 30
+            }
+          ]
+        }
+      },
+      "id": "sched",
+      "name": "Schedule 30min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "path": "octo-promocoes",
+        "options": {}
+      },
+      "id": "webhook",
+      "name": "Webhook Dashboard",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "webhookId": "octo-promocoes"
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3001/scan-offers",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"query\": \"{{ $json.query || 'top feminino' }}\"}",
+        "options": {}
+      },
+      "id": "scan",
+      "name": "1. Buscar Oferta",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        300,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3001/convert-card",
+        "method": "POST",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "conv",
+      "name": "2. Gerar Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        550,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "url": "http://localhost:3000/api/sendText",
+        "method": "POST",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-Api-Key",
+              "value": "octo123456"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\"chatId\": \"120363431982570926@g.us\", \"text\": \"{{ $json.cardText }}\"}",
+        "options": {}
+      },
+      "id": "send",
+      "name": "3. Enviar p/ Octo Promocoes",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        800,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Schedule 30min": {
+      "main": [
+        [
+          {
+            "node": "1. Buscar Oferta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook Dashboard": {
+      "main": [
+        [
+          {
+            "node": "1. Buscar Oferta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Buscar Oferta": {
+      "main": [
+        [
+          {
+            "node": "2. Gerar Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Gerar Card": {
+      "main": [
+        [
+          {
+            "node": "3. Enviar p/ Octo Promocoes",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {}
+}

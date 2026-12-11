@@ -1,0 +1,20 @@
+@"
+.env
+.env.*
+node_modules/
+.venv/
+venv/
+__pycache__/
+dist/
+build/
+*.log
+
+# WhatsApp / Chromium session & cache
+waha/wweb-session/
+waha/.wwebjs_cache/
+waha/.wwebjs_auth/
+
+# Local runtime state & config (review before tracking)
+octo_app_settings.json
+bot-afiliado/sent-history.json
+"@ | Set-Content -Encoding utf8 .gitignore

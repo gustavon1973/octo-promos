@@ -1,0 +1,41 @@
+OCTO PROMOCOES v24 - o que mudou em relacao a v23
+=================================================
+COMO USAR (usuario novo)
+1. De dois cliques em ABRIR-APP.bat (se nao tiver Python, ele instala e pede para abrir de novo).
+2. Se faltar algo (Node.js, Chrome, bibliotecas), o app abre sozinho a "Instalacao guiada":
+   clique em "Instalar o que falta" e aguarde. Pode reabrir depois em "Instalar / verificar requisitos".
+3. Selecione o perfil do Chrome (se so existir 1 perfil, ja vem liberado) e clique em INICIAR.
+4. 1a vez: aparece o QR code do WhatsApp num painel grande a direita. Escaneie pelo celular.
+5. Quando os dois cards ficarem VERDES (Gateway e Robo), o botao Executar Agora libera.
+6. Clique em "Listar / escolher grupo", escolha o grupo na lista (tem busca) e pronto.
+
+MUDANCAS
+- Instalacao guiada em Python (janela com checklist, barra de progresso e log ao vivo):
+  Node.js+npm, Google Chrome (via winget) e as bibliotecas do robo e do gateway (npm install).
+  O app tambem avisa e abre essa janela sozinho na 1a vez ou se algo estiver faltando.
+- INICIAR so libera depois de escolher o perfil do Chrome (com 1 unico perfil ja vem liberado).
+- "INICIAR TUDO" virou "INICIAR".
+- Executar Agora comeca DESABILITADO e so libera quando o gateway avisa "Autenticado" e
+  "GATEWAY PRONTO - WORKING" (e o robo estiver no ar).
+- PARAR TUDO fica escondido e so aparece depois de clicar em INICIAR.
+- n8n removido da tela (aba e caixinha): o fluxo direto nao usa n8n.
+- Ao clicar em INICIAR aparecem 2 cards: Gateway WhatsApp e Robo Mercado Livre
+  (cinza = iniciando, amarelo = em andamento, VERDE = ok, VERMELHO = erro com a explicacao).
+- QR code: agora aparece grande, num painel proprio na vertical (a direita), e some sozinho
+  quando conectar. (O gateway manda o QR para o app; fora do app continua o QR de texto no terminal.)
+- Listar grupos: o botao libera quando o gateway fica pronto. Abre uma lista com busca;
+  duplo clique escolhe. Se o grupo salvo nao existe na conta (ex.: PC novo), a lista abre sozinha.
+  O grupo escolhido e enviado ao robo (vale tambem para os envios automaticos) e fica salvo.
+- Nicho, intervalo e grupo ficam salvos em octo_app_settings.json.
+
+CORRECOES NO CAMINHO
+- Parar agora derruba tambem os Chromes filhos do gateway/robo (taskkill /T).
+- Chrome instalado so para o usuario (AppData) agora tambem e achado (CHROME_PATH repassado).
+- Erros ficam visiveis: card vermelho + aviso na tela (modulo faltando, porta 3000/3001 ocupada,
+  processo que caiu, falha do Executar Agora / Testar Chrome).
+- Lista de perfis fica travada enquanto roda (trocar perfil depois de iniciar nao tinha efeito).
+- Testar Chrome so libera com o robo no ar.
+
+OBS
+- Se a lista de perfis vier vazia: abra o Chrome ao menos uma vez e clique em "Atualizar perfis".
+- Os arquivos antigos (INSTALAR.ps1, INICIAR-TUDO.ps1, LISTAR-GRUPOS.*) continuam funcionando.
