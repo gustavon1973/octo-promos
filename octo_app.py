@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
-# Octo Promocoes - App Python v24
+# Octo Promocoes - App Python (versao no arquivo VERSION)
 # Uma janela so: instalacao guiada + perfil do Chrome + status do Gateway/Robo + logs + QR do WhatsApp.
 # O Chrome so abre para o Mercado Livre. Use Firefox para o chat.
 import os, sys, json, subprocess, threading, queue, time, shutil, webbrowser, urllib.request, tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+def read_version():
+    try:
+        with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f: return f.read().strip() or "?"
+    except Exception: return "?"
+APP_VERSION = read_version()
 def _find_dir(candidates, filename):
     for c in candidates:
         if os.path.isfile(os.path.join(c, filename)):
@@ -200,7 +205,7 @@ class SetupWizard(tk.Toplevel):
         self.q = queue.Queue(); self.busy = False; self.rows = {}
         self.protocol("WM_DELETE_WINDOW", self.close)
 
-        ttk.Label(self, text="Instalacao guiada", font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=14, pady=(12, 0))
+        ttk.Label(self, text=f"Instalacao guiada  -  App v{APP_VERSION}", font=("Segoe UI", 16, "bold")).pack(anchor="w", padx=14, pady=(12, 0))
         ttk.Label(self, wraplength=730, justify="left",
                   text="Eu verifico o que o seu PC precisa e instalo o que faltar. Voce nao precisa digitar nada: "
                        "clique em \"Instalar o que falta\" e aguarde. Se o Windows pedir permissao, clique em SIM."
@@ -223,6 +228,7 @@ class SetupWizard(tk.Toplevel):
         self.btn_install = ttk.Button(bf, text="Instalar o que falta", style="Big.TButton", command=self.install_missing)
         self.btn_install.pack(side="left")
         self.btn_verify = ttk.Button(bf, text="Verificar de novo", command=self.verify); self.btn_verify.pack(side="left", padx=8)
+        self.btn_update = ttk.Button(bf, text="Verificar atualizacao do app", command=lambda: app.check_updates(manual=True)); self.btn_update.pack(side="left")
         self.btn_close = ttk.Button(bf, text="Fechar", command=self.close); self.btn_close.pack(side="right")
         self.pb = ttk.Progressbar(self, mode="indeterminate"); self.pb.pack(fill="x", padx=14, pady=(8, 0))
         self.log_box = scrolledtext.ScrolledText(self, height=12, font=("Consolas", 9)); self.log_box.pack(fill="both", expand=True, padx=14, pady=8)
@@ -432,7 +438,7 @@ C_WAIT, C_PROG, C_OK, C_ERR = ("#e5e7eb", "#374151"), ("#fef3c7", "#92400e"), ("
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Octo Promocoes - App v24")
+        self.title(f"Octo Promocoes - App v{APP_VERSION}")
         self.geometry("1200x820"); self.minsize(1000, 700)
         st = ttk.Style(self)
         st.configure("Big.TButton", font=("Segoe UI", 11, "bold"), padding=8)
@@ -443,6 +449,8 @@ class App(tk.Tk):
         s = self.load_settings()
         self.query_var = tk.StringVar(value=s.get("query", ""))
         self.interval_var = tk.StringVar(value=str(s.get("interval", "30")))
+        self.start_var = tk.StringVar(value=str(s.get("start_hour", "6")))
+        self.end_var = tk.StringVar(value=str(s.get("end_hour", "20")))
         self.group_var = tk.StringVar(value=s.get("group", DEFAULT_GROUP))
         self.group_name_var = tk.StringVar(value=s.get("group_name", ""))
         self.running = False; self.gw_ready = False; self.robot_ready = False; self.run_busy = False
@@ -458,31 +466,43 @@ class App(tk.Tk):
         self.after(300, self.check_updates)
 
     # ---------- atualizacao automatica (GitHub) ----------
-    def check_updates(self):
+    def check_updates(self, manual=False):
+        if getattr(self, "_updating", False): return
         def work():
             try:
                 import updater
                 info = updater.check()
             except Exception as e:
-                self.ui(lambda: self.log(PANE_DASH, f"Atualizacao: nao consegui verificar ({e})")); return
-            if info: self.ui(lambda: self.ask_update(info))
+                msg = f"Atualizacao: nao consegui verificar ({e})"
+                self.ui(lambda: (self.log(PANE_DASH, msg), manual and messagebox.showwarning("Atualizacao", msg + "\n\nConfira a internet e tente de novo.")))
+                return
+            if info["files"]: self.ui(lambda: self.ask_update(info))
+            elif manual: self.ui(lambda: messagebox.showinfo("Atualizacao", f"Voce ja esta na versao mais recente (v{APP_VERSION})."))
         threading.Thread(target=work, daemon=True).start()
 
     def ask_update(self, info):
-        nomes = "\n".join("- " + p for p, _ in info["files"][:12]) + ("\n..." if len(info["files"]) > 12 else "")
-        if not messagebox.askyesno("Nova versao disponivel", f"{len(info['files'])} arquivo(s) para atualizar:\n{nomes}\n\nAtualizar agora? O app reinicia sozinho."): return
+        if getattr(self, "_updating", False): return
+        nomes = "\n".join("- " + p for p, _ in info["files"][:10]) + ("\n..." if len(info["files"]) > 10 else "")
+        nova = f"v{info['version']}" if info.get("version") else "nova"
+        extra = "\n\nO envio automatico sera interrompido e voce precisara clicar em INICIAR de novo." if self.running else ""
+        if not messagebox.askyesno("Nova versao disponivel", f"Versao instalada: v{APP_VERSION}\nVersao disponivel: {nova}\n\n{len(info['files'])} arquivo(s) para atualizar:\n{nomes}{extra}\n\nAtualizar agora? O app fecha e abre sozinho."): return
+        self._updating = True
         def work():
             try:
                 import updater
                 updater.apply(info, log=lambda m: self.ui(lambda: self.log(PANE_DASH, m)))
                 self.ui(self.restart_app)
             except Exception as e:
-                self.ui(lambda: messagebox.showerror("Atualizacao falhou", f"Nada foi alterado no app.\n{e}"))
+                self._updating = False
+                self.ui(lambda: messagebox.showerror("Atualizacao falhou", f"Nao consegui concluir a atualizacao.\n{e}\n\nOs arquivos antigos estao em _backup."))
         threading.Thread(target=work, daemon=True).start()
 
     def restart_app(self):
-        messagebox.showinfo("Atualizado", "Atualizacao concluida. O app vai reiniciar.")
-        subprocess.Popen([sys.executable, os.path.abspath(__file__)], cwd=ROOT)
+        messagebox.showinfo("Atualizado", "Atualizacao concluida! O app vai fechar e abrir de novo sozinho.")
+        script = os.path.abspath(__file__)
+        code = "import time,subprocess,sys;time.sleep(2);subprocess.Popen([sys.executable,sys.argv[1]],cwd=sys.argv[2])"
+        flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0   # destacado: sobrevive ao fechamento do app
+        subprocess.Popen([sys.executable, "-c", code, script, ROOT], creationflags=flags, close_fds=True)
         self.on_close()
 
     # ---------- persistencia simples ----------
@@ -493,7 +513,7 @@ class App(tk.Tk):
     def save_settings(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(),
+                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "end_hour": self.end_var.get(),
                            "group": self.group_var.get().strip(), "group_name": self.group_name_var.get()}, f, ensure_ascii=False, indent=1)
         except Exception as e:
             self.log(PANE_DASH, f"Aviso: nao consegui salvar as configuracoes ({e})")
@@ -502,6 +522,7 @@ class App(tk.Tk):
     def build(self):
         top = ttk.Frame(self, padding=(10, 8)); top.pack(fill="x")
         ttk.Label(top, text="Octo Promocoes", font=("Segoe UI", 18, "bold")).pack(side="left")
+        ttk.Label(top, text=f" v{APP_VERSION}", font=("Segoe UI", 10, "bold"), foreground="#2563eb").pack(side="left", anchor="s", pady=(0, 4))
         ttk.Label(top, text="   Chrome so para o Mercado Livre - use o Firefox para o chat", font=("Segoe UI", 9)).pack(side="left")
         ttk.Button(top, text="Instalar / verificar requisitos", command=self.open_setup).pack(side="right")
 
@@ -531,7 +552,15 @@ class App(tk.Tk):
         ttk.Entry(cf, textvariable=self.group_var, width=34).grid(row=1, column=1, padx=5, sticky="w")
         self.btn_groups = ttk.Button(cf, text="Listar / escolher grupo", command=self.open_group_picker)
         self.btn_groups.grid(row=1, column=2, columnspan=2, padx=5, sticky="ew")
-        ttk.Label(cf, textvariable=self.group_name_var, font=("Segoe UI", 10, "bold"), foreground="#16a34a").grid(row=2, column=1, columnspan=3, sticky="w", padx=5)
+        ttk.Label(cf, textvariable=self.group_name_var, font=("Segoe UI", 10, "bold"), foreground="#16a34a").grid(row=2, column=1, sticky="w", padx=5)
+        hf = ttk.Frame(cf); hf.grid(row=2, column=2, columnspan=2, sticky="e")
+        ttk.Label(hf, text="Funciona das").pack(side="left")
+        for var in (self.start_var, None, self.end_var):
+            if var is None: ttk.Label(hf, text="h  ate  ").pack(side="left"); continue
+            sp = ttk.Spinbox(hf, from_=0, to=23, width=3, wrap=True, format="%02.0f", textvariable=var, command=self.on_hours_change)
+            sp.pack(side="left")
+            for ev in ("<Return>", "<FocusOut>"): sp.bind(ev, self.on_hours_change)
+        ttk.Label(hf, text="h").pack(side="left")
 
         af = ttk.Frame(cf); af.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
         self.btn_start = ttk.Button(af, text="INICIAR", style="Big.TButton", command=self.start_all); self.btn_start.pack(side="left", padx=(0, 8))
@@ -720,8 +749,8 @@ class App(tk.Tk):
 
     def push_robot_config(self):
         # variaveis do Tk so podem ser lidas na thread principal; a rede roda numa thread a parte
-        payload = {"query": self.get_query(), "intervalMin": self.safe_interval(), "groupId": self.group_var.get().strip()}
-        self.sent_interval = payload["intervalMin"]
+        payload = {"query": self.get_query(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
         threading.Thread(target=self._push_robot_config, args=(payload,), daemon=True).start()
     def _push_robot_config(self, payload):
         try:
@@ -732,6 +761,18 @@ class App(tk.Tk):
     def on_interval_change(self, ev=None):
         value = self.safe_interval()
         if value == getattr(self, "sent_interval", None) or not (self.running and self.robot_ready): return
+        self.save_settings(); self.push_robot_config()
+
+    def safe_hours(self):
+        def h(v, d):
+            try: return min(23, max(0, int(float(v.get()))))
+            except Exception: return d
+        return h(self.start_var, 6), h(self.end_var, 20)
+
+    def on_hours_change(self, ev=None):
+        hrs = self.safe_hours()
+        if hrs == getattr(self, "sent_hours", None) or not (self.running and self.robot_ready):
+            self.save_settings(); return
         self.save_settings(); self.push_robot_config()
 
     def get_query(self):
@@ -815,7 +856,7 @@ class App(tk.Tk):
             self.open_setup(); return
         self.save_settings()
         self.running = True; self.gw_ready = False; self.robot_ready = False; self.run_busy = False; self.cycle = False; self.run_id += 1
-        self.log(PANE_DASH, f"Iniciando com o perfil: {self.selected_profile.get()}")
+        self.log(PANE_DASH, f"Iniciando com o perfil: {self.selected_profile.get()} | Funciona das {self.safe_hours()[0]:02d}h as {self.safe_hours()[1]:02d}h")
         self.profile_box.config(state="disabled"); self.btn_refresh.config(state="disabled")
         self.btn_stop.pack(side="left", padx=(0, 8), after=self.btn_start)
         self.cards_frame.pack(fill="x", padx=10, pady=(2, 4), before=self.body)
@@ -910,7 +951,7 @@ class App(tk.Tk):
     # ---------- acoes ----------
     def run_now(self):
         if not (self.running and self.gw_ready and self.robot_ready) or self.run_busy or getattr(self, "cycle", False): return
-        payload = {"query": self.get_query(), "intervalMin": self.safe_interval(), "groupId": self.group_var.get().strip()}
+        payload = {"query": self.get_query(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.save_settings(); self.sent_interval = payload["intervalMin"]
         self.run_busy = True; self.refresh_ui()
         self.log(PANE_DASH, "Executar Agora: iniciado (pode levar 1-2 min)...")
@@ -957,10 +998,14 @@ class App(tk.Tk):
     def show_cycle(self, run_id, status, m, sec):
         if not (self.running and self.run_id == run_id): return
         waiting = m > 0 or sec > 0
+        tot = m * 60 + sec
+        clock = f"{tot // 3600}:{tot % 3600 // 60:02d}:{tot % 60:02d}" if tot >= 3600 else f"{m:02d}:{sec:02d}"
         if status.get("running") or (status.get("auto") and not waiting):
             self.countdown.config(text="Enviando promocao...")
+        elif waiting and status.get("outside"):
+            self.countdown.config(text=f"Fora do horario - retoma as {int(status.get('startHour', 6)):02d}h (em {clock})")
         elif waiting:
-            self.countdown.config(text=f"Proximo envio em {m:02d}:{sec:02d}")
+            self.countdown.config(text=f"Proximo envio em {clock}")
         else:
             self.cycle = False; self.countdown.config(text=""); self.refresh_ui()
 
