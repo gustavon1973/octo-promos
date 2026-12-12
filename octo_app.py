@@ -11,6 +11,7 @@ def read_version():
         with open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as f: return f.read().strip() or "?"
     except Exception: return "?"
 APP_VERSION = read_version()
+UPDATE_EVERY_MS = 12 * 60 * 60 * 1000   # verificacao automatica de atualizacao: 2x por dia
 def _find_dir(candidates, filename):
     for c in candidates:
         if os.path.isfile(os.path.join(c, filename)):
@@ -464,8 +465,13 @@ class App(tk.Tk):
         if self.check_files():
             self.after(600, self.startup_check)
         self.after(300, self.check_updates)
+        self.after(UPDATE_EVERY_MS, self.periodic_update_check)   # alem da abertura: de novo a cada 12h (2x por dia)
 
     # ---------- atualizacao automatica (GitHub) ----------
+    def periodic_update_check(self):
+        self.check_updates()
+        self.after(UPDATE_EVERY_MS, self.periodic_update_check)
+
     def check_updates(self, manual=False):
         if getattr(self, "_updating", False): return
         def work():
@@ -476,16 +482,21 @@ class App(tk.Tk):
                 msg = f"Atualizacao: nao consegui verificar ({e})"
                 self.ui(lambda: (self.log(PANE_DASH, msg), manual and messagebox.showwarning("Atualizacao", msg + "\n\nConfira a internet e tente de novo.")))
                 return
-            if info["files"]: self.ui(lambda: self.ask_update(info))
+            if info["files"]: self.ui(lambda: self.ask_update(info, manual))
             elif manual: self.ui(lambda: messagebox.showinfo("Atualizacao", f"Voce ja esta na versao mais recente (v{APP_VERSION})."))
         threading.Thread(target=work, daemon=True).start()
 
-    def ask_update(self, info):
-        if getattr(self, "_updating", False): return
+    def ask_update(self, info, manual=True):
+        if getattr(self, "_updating", False) or getattr(self, "_asking", False): return
+        if not manual and info["sha"] == getattr(self, "_declined", None): return   # ja recusou esta versao: nao insiste
         nomes = "\n".join("- " + p for p, _ in info["files"][:10]) + ("\n..." if len(info["files"]) > 10 else "")
         nova = f"v{info['version']}" if info.get("version") else "nova"
         extra = "\n\nO envio automatico sera interrompido e voce precisara clicar em INICIAR de novo." if self.running else ""
-        if not messagebox.askyesno("Nova versao disponivel", f"Versao instalada: v{APP_VERSION}\nVersao disponivel: {nova}\n\n{len(info['files'])} arquivo(s) para atualizar:\n{nomes}{extra}\n\nAtualizar agora? O app fecha e abre sozinho."): return
+        self._asking = True
+        ok = messagebox.askyesno("Nova versao disponivel", f"Versao instalada: v{APP_VERSION}\nVersao disponivel: {nova}\n\n{len(info['files'])} arquivo(s) para atualizar:\n{nomes}{extra}\n\nAtualizar agora? O app fecha e abre sozinho.")
+        self._asking = False
+        if not ok:
+            self._declined = info["sha"]; return
         self._updating = True
         def work():
             try:
