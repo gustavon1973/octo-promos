@@ -96,7 +96,7 @@ async function ensureChromeProfile(){
   return CHROME_PROFILE_SELECTED;
 }
 
-let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, query:'', groupId:'120363431982570926@g.us' };
+let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, query:'', groupId:'120363431982570926@g.us' };
 // --- Relampago 3x/dia, aleatorio ---
 // Gera 3 horarios aleatorios por dia (ex: 09:17, 14:42, 20:05). So nesses horarios ele faz relampago, resto e oferta normal.
 let LIGHTNING = { day:'', slots:[], sent:[] };
@@ -104,7 +104,8 @@ function getLightningSlots(){
   const _d=new Date(); const today=_d.getFullYear()+'-'+String(_d.getMonth()+1).padStart(2,'0')+'-'+String(_d.getDate()).padStart(2,'0');
   if(LIGHTNING.day !== today){
     const hours = new Set();
-    while(hours.size < 3){ hours.add(8 + Math.floor(Math.random()*14)); } // 08h-21h
+    const pool=[]; if(STATE.startHour===STATE.endHour){ for(let h=8;h<=21;h++) pool.push(h); } else { for(let h=STATE.startHour; h!==STATE.endHour; h=(h+1)%24) pool.push(h); }
+    while(hours.size < Math.min(3,pool.length)){ hours.add(pool[Math.floor(Math.random()*pool.length)]); } // so dentro do horario de funcionamento
     LIGHTNING.day = today;
     LIGHTNING.slots = [...hours].sort((a,b)=>a-b).map(h=>({ hour:h, min: Math.floor(Math.random()*60), label: String(h).padStart(2,'0')+':'+String(Math.floor(Math.random()*60)).padStart(2,'0') }));
     // corrige label para usar o min gerado
@@ -131,7 +132,15 @@ function shouldDoLightning(){
 }
 
 function log(msg){ const line='['+new Date().toLocaleString('pt-BR')+'] '+msg; console.log(line); STATE.logs.push(line); if(STATE.logs.length>200) STATE.logs.shift(); }
-function scheduleNext(){ STATE.nextRun = new Date(Date.now()+STATE.intervalMin*60000).toISOString(); }
+// Horario de funcionamento (automatico): das startHour ate endHour. Igual = 24h.
+function inWindow(d){ const s=STATE.startHour, e=STATE.endHour, h=d.getHours(); if(s===e) return true; return s<e ? (h>=s && h<e) : (h>=s || h<e); }
+function nextWindowStart(from){ const d=new Date(from); d.setHours(STATE.startHour,0,0,0); if(d<=from) d.setDate(d.getDate()+1); return d; }
+function applyHours(b){ if(!b) return; const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
+function scheduleNext(){
+  let t = new Date(Date.now()+STATE.intervalMin*60000);
+  if(!inWindow(t)) t = nextWindowStart(new Date());   // passou do horario: retoma na proxima abertura
+  STATE.nextRun = t.toISOString();
+}
 async function closeBrowser(){ try{ if(browser) await browser.close(); }catch(e){} browser=null; page=null; }
 async function safeEvaluate(p, fn, label){
   for(let i=0;i<3;i++){
@@ -440,13 +449,13 @@ app.get('/painel', (req,res)=>{ res.setHeader('Content-Type','text/html; charset
 app.get('/api/profiles', (req,res)=>{ res.json({ ok:true, profiles: CHROME_PROFILE_LIST.length?CHROME_PROFILE_LIST:listChromeProfiles(), selected: CHROME_PROFILE_SELECTED }); });
 app.post('/api/select-profile', express.json(), (req,res)=>{ const sel = (req.body && (req.body.profile || req.body.dir)) || ''; if(!sel) return res.json({ok:false}); CHROME_PROFILE_SELECTED = sel; console.log('Perfil selecionado no painel: ' + sel); res.json({ok:true, profile: sel}); });
 app.get('/api/test-chrome', async (req,res)=>{ try{ const p = await getPage(); await gotoWithRetry(p, 'https://www.mercadolivre.com.br/ofertas', 'Teste Chrome ML'); res.json({ok:true, url: p.url(), title: await p.title()}); }catch(e){ res.json({ok:false, msg:e.message}); } });
-app.get('/api/status', (req,res)=>{ const now=Date.now(); const next=STATE.nextRun?new Date(STATE.nextRun).getTime():0; const remainMs=Math.max(0,next-now); const remainMin=Math.floor(remainMs/60000); const remainSec=Math.floor((remainMs%60000)/1000); res.json({ ok:true, running:RUNNING, auto:AUTO, robot:'online', lastRun:STATE.lastRun, nextRun:STATE.nextRun, remainMin, remainSec, remainText: remainMs>0 ? remainMin+'min '+remainSec+'s' : 'agora', lastOffer:STATE.lastOffer, intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
+app.get('/api/status', (req,res)=>{ const now=Date.now(); const next=STATE.nextRun?new Date(STATE.nextRun).getTime():0; const remainMs=Math.max(0,next-now); const remainMin=Math.floor(remainMs/60000); const remainSec=Math.floor((remainMs%60000)/1000); res.json({ ok:true, running:RUNNING, auto:AUTO, startHour:STATE.startHour, endHour:STATE.endHour, outside:!inWindow(new Date()), robot:'online', lastRun:STATE.lastRun, nextRun:STATE.nextRun, remainMin, remainSec, remainText: remainMs>0 ? remainMin+'min '+remainSec+'s' : 'agora', lastOffer:STATE.lastOffer, intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
 app.get('/api/gateway-status', async (req,res)=>{ try{ const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{'X-Api-Key':GW_KEY}}); res.json({ online: r.ok, status: r.status }); }catch(e){ try{ const r2=await fetch('http://127.0.0.1:3000/'); res.json({ online: r2.ok }); }catch(e2){ res.json({ online:false }); } } });
 app.get('/api/logs', (req,res)=>{ res.json({ logs: STATE.logs.slice(-100) }); });
 app.get('/api/config', (req,res)=>{ res.json({ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
-app.post('/api/config', (req,res)=>{ if(req.body.intervalMin) STATE.intervalMin=Number(req.body.intervalMin); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.groupId) STATE.groupId=req.body.groupId; scheduleNext(); res.json({ ok:true, config:{ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }, nextRun:STATE.nextRun }); });
+app.post('/api/config', (req,res)=>{ applyHours(req.body); if(req.body.intervalMin) STATE.intervalMin=Number(req.body.intervalMin); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.groupId) STATE.groupId=req.body.groupId; scheduleNext(); res.json({ ok:true, config:{ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }, nextRun:STATE.nextRun }); });
 async function runFlowHandler(req,res){
-  if(req.body){ if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.intervalMin){ const n=Number(req.body.intervalMin); if(n>0) STATE.intervalMin=n; } if(req.body.groupId) STATE.groupId=req.body.groupId; }
+  if(req.body){ applyHours(req.body); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.intervalMin){ const n=Number(req.body.intervalMin); if(n>0) STATE.intervalMin=n; } if(req.body.groupId) STATE.groupId=req.body.groupId; }
   // v21: dashboard executa fluxo completo DIRETO, sem precisar de webhook no n8n
   // n8n continua so para automatico de 30min, nao precisa mexer nele
   STATE.lastRun=new Date().toISOString(); scheduleNext();
@@ -482,6 +491,7 @@ app.post('/api/auto', (req,res)=>{ AUTO = (req.body && req.body.on!==undefined) 
 setInterval(()=>{
   if(!AUTO || RUNNING || !STATE.nextRun) return;
   if(Date.now() >= new Date(STATE.nextRun).getTime()){
+    if(!inWindow(new Date())){ scheduleNext(); log('Fora do horario ('+STATE.startHour+'h-'+STATE.endHour+'h): retoma em '+new Date(STATE.nextRun).toLocaleTimeString()); return; }
     log('Agendador: hora de rodar (a cada '+STATE.intervalMin+' min)');
     fetch('http://127.0.0.1:3001/api/run-n8n',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).catch(e=>log('Agendador falhou: '+e.message));
   }
