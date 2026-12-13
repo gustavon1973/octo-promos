@@ -26,6 +26,7 @@ API_KEY = os.environ.get("API_KEY", "octo123456")
 DEFAULT_GROUP = "120363431982570926@g.us"
 NO_WIN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
+CUSTOM_SEARCH = "Busca personalizada..."
 PANE_DASH, PANE_GW, PANE_BOT = "Dashboard / Avisos", "Gateway (WhatsApp)", "Robo (ML)"
 
 # ----------------------------------------------------------------------------------------------
@@ -450,6 +451,8 @@ class App(tk.Tk):
         s = self.load_settings()
         self.query_var = tk.StringVar(value=s.get("query", ""))
         self.interval_var = tk.StringVar(value=str(s.get("interval", "30")))
+        self.search_var = tk.StringVar(value=s.get("search_term", ""))
+        self.disc_var = tk.StringVar(value=str(s.get("min_discount", "25")))
         self.start_var = tk.StringVar(value=str(s.get("start_hour", "6")))
         self.end_var = tk.StringVar(value=str(s.get("end_hour", "20")))
         self.group_var = tk.StringVar(value=s.get("group", DEFAULT_GROUP))
@@ -496,7 +499,12 @@ class App(tk.Tk):
         ok = messagebox.askyesno("Nova versao disponivel", f"Versao instalada: v{APP_VERSION}\nVersao disponivel: {nova}\n\n{len(info['files'])} arquivo(s) para atualizar:\n{nomes}{extra}\n\nAtualizar agora? O app fecha e abre sozinho.")
         self._asking = False
         if not ok:
-            self._declined = info["sha"]; return
+            self._declined = info["sha"]
+            if not getattr(self, "update_btn", None):
+                self.update_btn = ttk.Button(self.top_frame, text="", command=lambda: self.ask_update(self._declined_info, True))
+            self._declined_info = info
+            self.update_btn.config(text=f"Atualizar para v{info.get('version') or 'nova'}")
+            self.update_btn.pack(side="right", padx=(0, 8)); return
         self._updating = True
         def work():
             try:
@@ -524,14 +532,14 @@ class App(tk.Tk):
     def save_settings(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "end_hour": self.end_var.get(),
+                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "end_hour": self.end_var.get(),
                            "group": self.group_var.get().strip(), "group_name": self.group_name_var.get()}, f, ensure_ascii=False, indent=1)
         except Exception as e:
             self.log(PANE_DASH, f"Aviso: nao consegui salvar as configuracoes ({e})")
 
     # ---------- interface ----------
     def build(self):
-        top = ttk.Frame(self, padding=(10, 8)); top.pack(fill="x")
+        top = ttk.Frame(self, padding=(10, 8)); top.pack(fill="x"); self.top_frame = top
         ttk.Label(top, text="Octo Promocoes", font=("Segoe UI", 18, "bold")).pack(side="left")
         ttk.Label(top, text=f" v{APP_VERSION}", font=("Segoe UI", 10, "bold"), foreground="#2563eb").pack(side="left", anchor="s", pady=(0, 4))
         ttk.Label(top, text="   Chrome so para o Mercado Livre - use o Firefox para o chat", font=("Segoe UI", 9)).pack(side="left")
@@ -551,11 +559,23 @@ class App(tk.Tk):
 
         cf = ttk.LabelFrame(self.left, text="2 - Configuracao e acoes", padding=10); cf.pack(fill="x", padx=10, pady=4)
         ttk.Label(cf, text="Nicho:").grid(row=0, column=0, sticky="w")
-        nichos = ["Todas as ofertas"] + ['Artes Marciais e Boxe', 'Basquete', 'Camping, Caça e Pesca', 'Ciclismo', 'Equitação', 'Esqui e Snowboard', 'Fitness e Musculação', 'Futebol', 'Golfe', 'Handebol', 'Jogos de Salão', 'Mergulho', 'Moda Fitness', 'Monitores Esportivos', 'Natação', 'Paintball', 'Patinetes e Scooters', 'Patín e Skateboard', 'Pilates e Yoga', 'Rapel, Montanhismo e Escalada', 'Rugby', 'Suplementos e Shakers', 'Tiro Esportivo', 'Tênis', 'Tênis, Paddle e Squash', 'Vôlei']
+        nichos = ["Todas as ofertas", CUSTOM_SEARCH] + ['Artes Marciais e Boxe', 'Basquete', 'Camping, Caça e Pesca', 'Ciclismo', 'Equitação', 'Esqui e Snowboard', 'Fitness e Musculação', 'Futebol', 'Golfe', 'Handebol', 'Jogos de Salão', 'Mergulho', 'Moda Fitness', 'Monitores Esportivos', 'Natação', 'Paintball', 'Patinetes e Scooters', 'Patín e Skateboard', 'Pilates e Yoga', 'Rapel, Montanhismo e Escalada', 'Rugby', 'Suplementos e Shakers', 'Tiro Esportivo', 'Tênis', 'Tênis, Paddle e Squash', 'Vôlei']
         if self.query_var.get() not in nichos: self.query_var.set(nichos[0])
-        cb = ttk.Combobox(cf, textvariable=self.query_var, values=nichos, state="readonly", width=32, height=15)
-        cb.grid(row=0, column=1, padx=5, sticky="w")
-        cb.bind("<<ComboboxSelected>>", lambda e: (self.save_settings(), self.running and self.robot_ready and self.push_robot_config()))
+        nf = ttk.Frame(cf); nf.grid(row=0, column=1, padx=5, sticky="w")
+        cb = ttk.Combobox(nf, textvariable=self.query_var, values=nichos, state="readonly", width=26, height=15)
+        cb.pack(side="left")
+        self.search_entry = ttk.Entry(nf, textvariable=self.search_var, width=22)
+        for ev in ("<Return>", "<FocusOut>"): self.search_entry.bind(ev, self.on_filters_change)
+        def on_nicho(e=None):
+            if self.query_var.get() == CUSTOM_SEARCH: self.search_entry.pack(side="left", padx=(6, 0)); self.search_entry.focus_set()
+            else: self.search_entry.pack_forget()
+            self.on_filters_change(force=True)
+        cb.bind("<<ComboboxSelected>>", on_nicho)
+        if self.query_var.get() == CUSTOM_SEARCH: self.search_entry.pack(side="left", padx=(6, 0))
+        ttk.Label(cf, text="Desconto min. (%):").grid(row=0, column=4, padx=(14, 4), sticky="e")
+        sd = ttk.Spinbox(cf, from_=0, to=95, width=4, textvariable=self.disc_var, command=self.on_filters_change)
+        sd.grid(row=0, column=5, sticky="w")
+        for ev in ("<Return>", "<FocusOut>"): sd.bind(ev, self.on_filters_change)
         ttk.Label(cf, text="Intervalo (min):").grid(row=0, column=2, sticky="e")
         ie = ttk.Entry(cf, textvariable=self.interval_var, width=6); ie.grid(row=0, column=3, padx=5, sticky="w")
         for ev in ("<Return>", "<FocusOut>"): ie.bind(ev, self.on_interval_change)
@@ -760,8 +780,8 @@ class App(tk.Tk):
 
     def push_robot_config(self):
         # variaveis do Tk so podem ser lidas na thread principal; a rede roda numa thread a parte
-        payload = {"query": self.get_query(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
-        self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
         threading.Thread(target=self._push_robot_config, args=(payload,), daemon=True).start()
     def _push_robot_config(self, payload):
         try:
@@ -788,7 +808,20 @@ class App(tk.Tk):
 
     def get_query(self):
         q = self.query_var.get()
-        return "" if q == "Todas as ofertas" else q
+        return "" if q in ("Todas as ofertas", CUSTOM_SEARCH) else q
+
+    def get_search(self):
+        return self.search_var.get().strip() if self.query_var.get() == CUSTOM_SEARCH else ""
+
+    def safe_discount(self):
+        try: return min(95, max(0, int(float(self.disc_var.get()))))
+        except Exception: return 25
+
+    def on_filters_change(self, ev=None, force=False):
+        cur = (self.get_query(), self.get_search(), self.safe_discount())
+        changed = cur != getattr(self, "sent_filters", None)
+        self.save_settings()
+        if (changed or force) and self.running and self.robot_ready: self.push_robot_config()
 
     def safe_interval(self):
         try: return max(1, int(self.interval_var.get() or 30))
@@ -962,7 +995,9 @@ class App(tk.Tk):
     # ---------- acoes ----------
     def run_now(self):
         if not (self.running and self.gw_ready and self.robot_ready) or self.run_busy or getattr(self, "cycle", False): return
-        payload = {"query": self.get_query(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        if self.query_var.get() == CUSTOM_SEARCH and not self.search_var.get().strip():
+            messagebox.showwarning("Busca personalizada", "Digite o que voce quer buscar (ao lado do Nicho) ou escolha outro nicho."); return
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.save_settings(); self.sent_interval = payload["intervalMin"]
         self.run_busy = True; self.refresh_ui()
         self.log(PANE_DASH, "Executar Agora: iniciado (pode levar 1-2 min)...")
