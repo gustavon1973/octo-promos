@@ -96,7 +96,7 @@ async function ensureChromeProfile(){
   return CHROME_PROFILE_SELECTED;
 }
 
-let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, query:'', groupId:'120363431982570926@g.us' };
+let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, query:'', groupId:'120363431982570926@g.us' };
 // --- Relampago 3x/dia, aleatorio ---
 // Gera 3 horarios aleatorios por dia (ex: 09:17, 14:42, 20:05). So nesses horarios ele faz relampago, resto e oferta normal.
 let LIGHTNING = { day:'', slots:[], sent:[] };
@@ -131,17 +131,22 @@ function shouldDoLightning(){
   return false;
 }
 
-function log(msg){ const line='['+new Date().toLocaleString('pt-BR')+'] '+msg; console.log(line); STATE.logs.push(line); if(STATE.logs.length>200) STATE.logs.shift(); }
+const LOG_FILE = path.join(__dirname, 'robot.log');
+function log(msg){ const line='['+new Date().toLocaleString('pt-BR')+'] '+msg; console.log(line); STATE.logs.push(line); if(STATE.logs.length>200) STATE.logs.shift();
+  try{ if(fs.existsSync(LOG_FILE) && fs.statSync(LOG_FILE).size > 1000000) fs.renameSync(LOG_FILE, LOG_FILE+'.old'); fs.appendFileSync(LOG_FILE, line+'\n'); }catch(e){} }
 // Horario de funcionamento (automatico): das startHour ate endHour. Igual = 24h.
 function inWindow(d){ const s=STATE.startHour, e=STATE.endHour, h=d.getHours(); if(s===e) return true; return s<e ? (h>=s && h<e) : (h>=s || h<e); }
 function nextWindowStart(from){ const d=new Date(from); d.setHours(STATE.startHour,0,0,0); if(d<=from) d.setDate(d.getDate()+1); return d; }
-function applyHours(b){ if(!b) return; const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
+function applyHours(b){ if(!b) return; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
 function scheduleNext(){
   let t = new Date(Date.now()+STATE.intervalMin*60000);
   if(!inWindow(t)) t = nextWindowStart(new Date());   // passou do horario: retoma na proxima abertura
   STATE.nextRun = t.toISOString();
 }
-async function closeBrowser(){ try{ if(browser) await browser.close(); }catch(e){} browser=null; page=null; }
+async function closeBrowser(){
+  try{ if(browser) await Promise.race([ browser.close(), new Promise((_,rej)=>setTimeout(()=>rej(new Error('close travou')),10000)) ]); }
+  catch(e){ if(process.platform==='win32'){ try{ require('child_process').execSync('taskkill /F /IM chrome.exe',{stdio:'ignore'}); }catch(_){} } }
+  browser=null; page=null; }
 async function safeEvaluate(p, fn, label){
   for(let i=0;i<3;i++){
     try{ try{ await p.waitForLoadState('domcontentloaded', {timeout:8000}); }catch(_){} return await p.evaluate(fn); }
@@ -213,11 +218,13 @@ async function gotoWithRetry(p, url, label){
 }
 async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undefined) STATE.query=queryOverride; STATE.lastRun=new Date().toISOString(); scheduleNext(); log('Scan iniciado - query: '+(STATE.query||'(vazio = 1a oferta)')); await closeBrowser();
   const p = await getPage();
-  const nicho = (STATE.query||'').trim();
+  const termo = (STATE.searchTerm||'').trim();            // busca personalizada (tem prioridade sobre o nicho)
+  const nicho = termo ? '' : (STATE.query||'').trim();
   // MLB1276 = Esportes e Fitness
-  const searchUrl = 'https://www.mercadolivre.com.br/ofertas' + (nicho ? '?category=MLB1276' : '');
-  STATE.isLightning = shouldDoLightning();
-  log('Nicho: ' + (nicho||'Todas as ofertas') + ' | Relampagos hoje: ' + getLightningSlots().map(s=>s.label).join(', ') + ' | Ja enviados: ' + LIGHTNING.sent.length + '/3');
+  const searchBase = 'https://lista.mercadolivre.com.br/' + encodeURIComponent(termo.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''));
+  const searchUrl = termo ? searchBase : 'https://www.mercadolivre.com.br/ofertas' + (nicho ? '?category=MLB1276' : '');
+  STATE.isLightning = !termo && shouldDoLightning();
+  log((termo ? 'Busca: "'+termo+'"' : 'Nicho: ' + (nicho||'Todas as ofertas')) + ' | Desconto minimo: ' + STATE.minDiscount + '%' + ' | Relampagos hoje: ' + getLightningSlots().map(s=>s.label).join(', ') + ' | Ja enviados: ' + LIGHTNING.sent.length + '/3');
   await gotoWithRetry(p, searchUrl, 'Ofertas ML');
   await p.waitForTimeout(3000);
   if(nicho){
@@ -269,23 +276,30 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
       const title=(a.getAttribute('title')||a.innerText||'').replace(/\s+/g,' ').trim().slice(0,120);
       if(title.length<8) continue;               // link so da foto: espera o link do titulo
       if(seen.has(m[1])) continue; seen.add(m[1]);
-      out.push({ title, link: href });
+      const card = a.closest('.ui-search-result, .poly-card, li, .andes-card');
+      const txt = (card.innerText||'').replace(/\s+/g,' ');
+      const dm = txt.match(/(\d{1,2})\s*%\s*OFF/i);       // primeiro "xx% OFF" do card = desconto do produto
+      out.push({ title, link: href, disc: dm ? parseInt(dm[1],10) : 0, badge: /OFERTA\s+(DO DIA|REL[ÂA]MPAGO|IMPERD)/i.test(txt) });
       if(out.length>=60) break;
     }
     return out;
   });
   let items=[], unsent=[];
   for(let pg=1; pg<=6 && !unsent.length; pg++){
-    if(pg>1){ const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
+    if(pg>1){
+      if(termo) await gotoWithRetry(p, searchBase+'_Desde_'+(48*(pg-1)+1)+'_NoIndex_True', 'Busca pagina '+pg);
+      else { const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
+    }
     try{ await p.waitForSelector('a[href*="MLB"]', {timeout:10000}); }catch(e){}
     for(let k=0;k<8;k++){ await p.mouse.wheel(0,1200).catch(()=>{}); await p.waitForTimeout(1200); }   // carrega os cards (rolagem infinita)
     console.log('Pagina:', await p.title());
-    items = await coletar();
+    const todos = await coletar();
+    items = todos.filter(it => it.disc >= STATE.minDiscount).sort((a,b)=>(b.badge?1:0)-(a.badge?1:0));   // so acima do desconto escolhido; com selo de oferta primeiro
     unsent = items.filter(it => !isAlreadySent(it.link, it.title));
-    log('Pagina '+pg+': '+items.length+' ofertas, '+unsent.length+' novas');
-    if(!items.length) break;
+    log('Pagina '+pg+': '+todos.length+' produtos, '+items.length+' com '+STATE.minDiscount+'%+ de desconto, '+unsent.length+' novos');
+    if(!todos.length) break;
   }
-  if(!items.length) throw new Error('Nenhuma oferta achada na pagina - ML pode ter mudado o layout ou bloqueado');
+  if(!items.length) throw new Error('Nenhuma oferta com '+STATE.minDiscount+'% ou mais de desconto'+(termo?' para "'+termo+'"':'')+' (verifiquei ate 6 paginas)');
   if(!unsent.length) throw new Error('Nenhuma oferta nova: todas ja foram enviadas nos ultimos 7 dias (verifiquei 6 paginas)');
   const pool = unsent;
   // Embaralha o pool e pega um aleatorio entre os 10 primeiros nao enviados
@@ -449,12 +463,13 @@ app.get('/painel', (req,res)=>{ res.setHeader('Content-Type','text/html; charset
 app.get('/api/profiles', (req,res)=>{ res.json({ ok:true, profiles: CHROME_PROFILE_LIST.length?CHROME_PROFILE_LIST:listChromeProfiles(), selected: CHROME_PROFILE_SELECTED }); });
 app.post('/api/select-profile', express.json(), (req,res)=>{ const sel = (req.body && (req.body.profile || req.body.dir)) || ''; if(!sel) return res.json({ok:false}); CHROME_PROFILE_SELECTED = sel; console.log('Perfil selecionado no painel: ' + sel); res.json({ok:true, profile: sel}); });
 app.get('/api/test-chrome', async (req,res)=>{ try{ const p = await getPage(); await gotoWithRetry(p, 'https://www.mercadolivre.com.br/ofertas', 'Teste Chrome ML'); res.json({ok:true, url: p.url(), title: await p.title()}); }catch(e){ res.json({ok:false, msg:e.message}); } });
-app.get('/api/status', (req,res)=>{ const now=Date.now(); const next=STATE.nextRun?new Date(STATE.nextRun).getTime():0; const remainMs=Math.max(0,next-now); const remainMin=Math.floor(remainMs/60000); const remainSec=Math.floor((remainMs%60000)/1000); res.json({ ok:true, running:RUNNING, auto:AUTO, startHour:STATE.startHour, endHour:STATE.endHour, outside:!inWindow(new Date()), robot:'online', lastRun:STATE.lastRun, nextRun:STATE.nextRun, remainMin, remainSec, remainText: remainMs>0 ? remainMin+'min '+remainSec+'s' : 'agora', lastOffer:STATE.lastOffer, intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
+app.get('/api/status', (req,res)=>{ const now=Date.now(); const next=STATE.nextRun?new Date(STATE.nextRun).getTime():0; const remainMs=Math.max(0,next-now); const remainMin=Math.floor(remainMs/60000); const remainSec=Math.floor((remainMs%60000)/1000); res.json({ ok:true, minDiscount:STATE.minDiscount, searchTerm:STATE.searchTerm, running:RUNNING, auto:AUTO, startHour:STATE.startHour, endHour:STATE.endHour, outside:!inWindow(new Date()), robot:'online', lastRun:STATE.lastRun, nextRun:STATE.nextRun, remainMin, remainSec, remainText: remainMs>0 ? remainMin+'min '+remainSec+'s' : 'agora', lastOffer:STATE.lastOffer, intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
 app.get('/api/gateway-status', async (req,res)=>{ try{ const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{'X-Api-Key':GW_KEY}}); res.json({ online: r.ok, status: r.status }); }catch(e){ try{ const r2=await fetch('http://127.0.0.1:3000/'); res.json({ online: r2.ok }); }catch(e2){ res.json({ online:false }); } } });
 app.get('/api/logs', (req,res)=>{ res.json({ logs: STATE.logs.slice(-100) }); });
 app.get('/api/config', (req,res)=>{ res.json({ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }); });
 app.post('/api/config', (req,res)=>{ applyHours(req.body); if(req.body.intervalMin) STATE.intervalMin=Number(req.body.intervalMin); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.groupId) STATE.groupId=req.body.groupId; scheduleNext(); res.json({ ok:true, config:{ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }, nextRun:STATE.nextRun }); });
 async function runFlowHandler(req,res){
+  const myGen = RUN_GEN;
   if(req.body){ applyHours(req.body); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.intervalMin){ const n=Number(req.body.intervalMin); if(n>0) STATE.intervalMin=n; } if(req.body.groupId) STATE.groupId=req.body.groupId; }
   // v21: dashboard executa fluxo completo DIRETO, sem precisar de webhook no n8n
   // n8n continua so para automatico de 30min, nao precisa mexer nele
@@ -471,6 +486,7 @@ async function runFlowHandler(req,res){
     if(!convRes.ok) return res.json({ok:false, msg:'Card falhou: '+(conv.error||convRes.status)});
     if(!conv.imageUrl){ try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} log('Oferta sem imagem - NAO enviada'); return res.json({ok:false, msg:'Oferta sem imagem, nao enviei. Sera sorteada outra na proxima.'}); }
     log('Card pronto, aguardando 5s antes de enviar...'); await new Promise(r=>setTimeout(r,5000));
+    if(myGen !== RUN_GEN){ log('Execucao cancelada pelo vigia - nao enviei'); return; }
     let sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(60000),body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})});
     let sendTxt = await sendRes.text(); if(sendTxt.includes('detached') || sendRes.status===500){ log('Gateway detached, esperando 5s e tentando de novo...'); await new Promise(r=>setTimeout(r,5000)); sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})}); sendTxt = await sendRes.text(); log('Retry envio gateway: '+sendRes.status); }
     log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} }
@@ -479,10 +495,22 @@ async function runFlowHandler(req,res){
     return res.json({ok:true, msg:'Enviado direto pelo dashboard! Veja o grupo.', title:STATE.lastOffer});
   }catch(e){ log('Erro fluxo direto: '+e.message); return res.json({ok:false, msg:'Erro: '+e.message}); }
 }
-let RUNNING=false;
+let RUNNING=false, RUN_GEN=0;
+const RUN_TIMEOUT_MS = 8*60*1000;   // nenhuma execucao pode passar disso
 app.post('/api/run-n8n', async (req,res)=>{
   if(RUNNING) return res.json({ok:false, msg:'Ja tem uma execucao em andamento - aguarde terminar'});
-  RUNNING=true; try{ await runFlowHandler(req,res); } finally{ RUNNING=false; scheduleNext(); }
+  RUNNING=true; const gen=++RUN_GEN; let timer;
+  try{
+    await Promise.race([
+      runFlowHandler(req,res),
+      new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('TRAVOU: execucao passou de 8 min')), RUN_TIMEOUT_MS); })
+    ]);
+  }catch(e){
+    log('VIGIA: '+e.message+' - reiniciando o Chrome e seguindo o agendamento');
+    RUN_GEN++;                       // a execucao travada, se acordar, nao envia mais nada
+    await closeBrowser();
+    if(!res.headersSent) res.json({ok:false, msg:'A execucao travou e foi cancelada. Tente de novo.'});
+  } finally{ clearTimeout(timer); RUNNING=false; scheduleNext(); }
 });
 
 // --- Agendador interno: roda sozinho a cada STATE.intervalMin (sem n8n) ---
