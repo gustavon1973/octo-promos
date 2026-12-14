@@ -335,8 +335,15 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     let all = [...pdp.querySelectorAll('.andes-money-amount')].filter(m=>m.querySelector('.andes-money-amount__fraction'));
     if(!all.length) all = [...document.querySelectorAll('.andes-money-amount')].filter(m=>m.querySelector('.andes-money-amount__fraction'));
     const prevEl = all.find(isPrev);
-    const cands = all.filter(m=>!isPrev(m) && !isOther(m));
+    const notInstall = m => !m.closest('[class*="installment"],[class*="coupon"],[class*="cashback"]');
+    let cands = all.filter(m=>!isPrev(m) && !isOther(m));
+    if(!cands.length) cands = all.filter(m=>!isPrev(m) && notInstall(m));      // ex.: preco principal "no Pix"
+    if(!cands.length) cands = all.filter(m=>!isPrev(m));
     let priceTxt = cands.length ? moneyTxt(cands[0]) : '';
+    if(!toN(priceTxt)){                                                         // ultimo recurso: meta tag do anuncio
+      const mp = document.querySelector('meta[itemprop="price"]'); const v = mp ? parseFloat(mp.getAttribute('content')) : 0;
+      if(v > 0) priceTxt = String(v).replace('.', ',');
+    }
     let oldTxt = prevEl ? moneyTxt(prevEl).replace(/[^0-9,]/g,'') : '';
     // sanidade: preco atual nunca pode ser >= antigo; tenta outro candidato menor
     if(oldTxt && priceTxt && toN(priceTxt) >= toN(oldTxt)){
@@ -346,11 +353,12 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     let offTxt = '';
     const offEls = [...pdp.querySelectorAll('*')].filter(e => /\d+\s*%\s*OFF/i.test(e.innerText||'') && (e.innerText||'').length < 20).sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length);
     if(offEls.length){ const mm=(offEls[0].innerText||'').match(/(\d+)\s*%\s*OFF/i); if(mm) offTxt = mm[1]+'% OFF'; }
-    return { title, priceTxt, oldTxt, offTxt };
+    const pix = /no\s+pix/i.test((pdp.innerText||'').slice(0,600));
+    return { title, priceTxt, oldTxt, offTxt, pix };
   });
   console.log('Preco produto principal: ' + detail.title + ' | agora=' + detail.priceTxt + ' | antes=' + detail.oldTxt + ' | ' + detail.offTxt);
   const offNum = parseInt((detail.offTxt||'').match(/(\d+)%/)?.[1]||'0',10)||0;
-  return { title: detail.title||first.title, link: first.link, priceNowNum: toNum(detail.priceTxt), priceOldNum: toNum(detail.oldTxt), discountPercent: offNum, isLightning: !!STATE.isLightning };
+  return { title: detail.title||first.title, link: first.link, priceNowNum: toNum(detail.priceTxt), priceOldNum: toNum(detail.oldTxt), discountPercent: offNum, pix: !!detail.pix, isLightning: !!STATE.isLightning };
 }
 
 function withTimeout(promise, ms, msg){ let t; return Promise.race([promise, new Promise((_,rej)=>{ t=setTimeout(()=>rej(new Error(msg)),ms); })]).finally(()=>clearTimeout(t)); }
@@ -433,14 +441,14 @@ function pickText(key, list){ let i; do{ i = Math.floor(Math.random()*list.lengt
 // Vantagem em kits: "Kit 10 Cuecas" -> preco por unidade
 function kitInfo(title, price){ const m = String(title||'').match(/\bkit\s*(?:com|de|c\/)?\s*(\d{1,3})\b/i); const n = m ? parseInt(m[1],10) : 0; return (n>=2 && n<=100 && price>0) ? { n, unit: price/n } : null; }
 function buildCardLocal(offer, meliLink){
-  const T = CARD_TEXTS, now = offer.priceNowNum, old = offer.priceOldNum;
+  const T = CARD_TEXTS, now = offer.priceNowNum, old = offer.priceOldNum, px = offer.pix ? ' no Pix' : '';
   const pct = (old && old>now) ? Math.round((1-now/old)*100) : 0;
   const abertura = pickText('abertura', T.abertura) + (pct>=10 ? ' - '+pct+'% OFF' : '');
   let preco;
   switch(Math.floor(Math.random()*3)){
-    case 0:  preco = (old?`~de R$ ${fmt(old)}~\n`:'') + `➡por R$ ${fmt(now)} 🚨`; break;
-    case 1:  preco = (old?`De ~R$ ${fmt(old)}~ `:'') + `por *R$ ${fmt(now)}* 🚨`; break;
-    default: preco = `💰 *R$ ${fmt(now)}*` + (old?` (era ~R$ ${fmt(old)}~)`:''); break;
+    case 0:  preco = (old?`~de R$ ${fmt(old)}~\n`:'') + `➡por R$ ${fmt(now)}${px} 🚨`; break;
+    case 1:  preco = (old?`De ~R$ ${fmt(old)}~ `:'') + `por *R$ ${fmt(now)}*${px} 🚨`; break;
+    default: preco = `💰 *R$ ${fmt(now)}*${px}` + (old?` (era ~R$ ${fmt(old)}~)`:''); break;
   }
   const vantagens = [];
   if(old && old>now) vantagens.push(`💸 Você economiza R$ ${fmt(old-now)}`);
@@ -488,9 +496,10 @@ app.post('/scan-offers', async(req,res)=>{
 });
 app.post('/convert-card', async(req,res)=>{ if(Array.isArray(req.body)) req.body=req.body[0]||{}; if(req.body && req.body.offer) req.body={...req.body.offer, ...req.body}; if(req.body && !req.body.link && req.body.url) req.body.link=req.body.url;
   try{
-    const {link, title, priceNowNum, priceOldNum, discountPercent}=req.body||{};
+    const {link, title, priceNowNum, priceOldNum, discountPercent, pix}=req.body||{};
+    if(!(Number(priceNowNum) > 0)){ try{ markAsSent(link||'unknown', title||''); }catch(e){} log('Preco nao encontrado em: '+(title||link)+' - NAO enviada'); return res.status(422).json({ error:'Preco nao encontrado na pagina do produto - oferta descartada' }); }
     let meli; try{ meli = await getAffiliateLinkFromML(link); }catch(e){ if(String(e.message).includes('detached')){ console.log('Detached Frame, tentando de novo...'); page=null; meli = await getAffiliateLinkFromML(link); } else throw e; }
-    const cardText = buildCardLocal({title, priceNowNum, priceOldNum, discountPercent, isLightning: req.body.isLightning || STATE.isLightning}, meli);
+    const cardText = buildCardLocal({title, priceNowNum, priceOldNum, discountPercent, pix, isLightning: req.body.isLightning || STATE.isLightning}, meli);
     res.json({ cardText, affiliateLink: meli, title, imageUrl: STATE.lastImage });
   }catch(e){ console.error(e); res.status(500).json({error:e.message}); }
 });
@@ -518,7 +527,7 @@ async function runFlowHandler(req,res){
     const scan = await scanRes.json();
     log('Scan: '+(scan.title||scan.error||'ok'));
     if(!scanRes.ok) return res.json({ok:false, msg:'Scan falhou: '+(scan.error||scanRes.status)});
-    const convPayload = scan.offer || (Array.isArray(scan)?scan[0]:scan) || scan; const convRes = await fetch('http://127.0.0.1:3001/convert-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({link: convPayload.link||convPayload.url, title: convPayload.title, priceNowNum: convPayload.priceNowNum, priceOldNum: convPayload.priceOldNum})});
+    const convPayload = scan.offer || (Array.isArray(scan)?scan[0]:scan) || scan; const convRes = await fetch('http://127.0.0.1:3001/convert-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({link: convPayload.link||convPayload.url, title: convPayload.title, priceNowNum: convPayload.priceNowNum, priceOldNum: convPayload.priceOldNum, pix: convPayload.pix})});
     const conv = await convRes.json();
     log('Card: '+(conv.cardText?conv.cardText.slice(0,80):conv.error||'ok'));
     if(!convRes.ok) return res.json({ok:false, msg:'Card falhou: '+(conv.error||convRes.status)});
