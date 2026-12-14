@@ -96,7 +96,7 @@ async function ensureChromeProfile(){
   return CHROME_PROFILE_SELECTED;
 }
 
-let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, query:'', groupId:'120363431982570926@g.us' };
+let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, rotate:true, rotIdx:0, query:'', groupId:'120363431982570926@g.us' };
 // --- Relampago 3x/dia, aleatorio ---
 // Gera 3 horarios aleatorios por dia (ex: 09:17, 14:42, 20:05). So nesses horarios ele faz relampago, resto e oferta normal.
 let LIGHTNING = { day:'', slots:[], sent:[] };
@@ -137,7 +137,7 @@ function log(msg){ const line='['+new Date().toLocaleString('pt-BR')+'] '+msg; c
 // Horario de funcionamento (automatico): das startHour ate endHour. Igual = 24h.
 function inWindow(d){ const s=STATE.startHour, e=STATE.endHour, h=d.getHours(); if(s===e) return true; return s<e ? (h>=s && h<e) : (h>=s || h<e); }
 function nextWindowStart(from){ const d=new Date(from); d.setHours(STATE.startHour,0,0,0); if(d<=from) d.setDate(d.getDate()+1); return d; }
-function applyHours(b){ if(!b) return; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
+function applyHours(b){ if(!b) return; if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
 function scheduleNext(){
   let t = new Date(Date.now()+STATE.intervalMin*60000);
   if(!inWindow(t)) t = nextWindowStart(new Date());   // passou do horario: retoma na proxima abertura
@@ -223,7 +223,13 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
   // MLB1276 = Esportes e Fitness
   const searchBase = 'https://lista.mercadolivre.com.br/' + encodeURIComponent(termo.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''));
   const searchUrl = termo ? searchBase : 'https://www.mercadolivre.com.br/ofertas' + (nicho ? '?category=MLB1276' : '');
-  STATE.isLightning = !termo && shouldDoLightning();
+  // Intercalar: oferta normal -> kit -> relampago -> ... (so dentro de Ofertas; a busca personalizada nao intercala)
+  const ROT_SEQ = ['normal','kit','relampago'];
+  const tipo = (STATE.rotate && !termo) ? ROT_SEQ[STATE.rotIdx % ROT_SEQ.length] : '';
+  STATE.isLightning = !termo && (tipo ? tipo==='relampago' : shouldDoLightning());
+  if(tipo) STATE.lightningLabel = '';
+  let somenteKit = tipo==='kit';
+  if(tipo) log('Intercalando: proximo tipo = '+tipo.toUpperCase());
   log((termo ? 'Busca: "'+termo+'"' : 'Nicho: ' + (nicho||'Todas as ofertas')) + ' | Desconto minimo: ' + STATE.minDiscount + '%' + ' | Relampagos hoje: ' + getLightningSlots().map(s=>s.label).join(', ') + ' | Ja enviados: ' + LIGHTNING.sent.length + '/3');
   await gotoWithRetry(p, searchUrl, 'Ofertas ML');
   await p.waitForTimeout(3000);
@@ -285,20 +291,26 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     return out;
   });
   let items=[], unsent=[];
-  for(let pg=1; pg<=6 && !unsent.length; pg++){
-    if(pg>1){
-      if(termo) await gotoWithRetry(p, searchBase+'_Desde_'+(48*(pg-1)+1)+'_NoIndex_True', 'Busca pagina '+pg);
-      else { const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
+  const buscar = async (soKit, recarregar) => {
+    items=[]; unsent=[];
+    if(recarregar) await gotoWithRetry(p, baseUrl, 'Ofertas');
+    for(let pg=1; pg<=6 && !unsent.length; pg++){
+      if(pg>1){
+        if(termo) await gotoWithRetry(p, searchBase+'_Desde_'+(48*(pg-1)+1)+'_NoIndex_True', 'Busca pagina '+pg);
+        else { const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
+      }
+      try{ await p.waitForSelector('a[href*="MLB"]', {timeout:10000}); }catch(e){}
+      for(let k=0;k<8;k++){ await p.mouse.wheel(0,1200).catch(()=>{}); await p.waitForTimeout(1200); }   // carrega os cards (rolagem infinita)
+      console.log('Pagina:', await p.title());
+      const todos = await coletar();
+      items = todos.filter(it => (!soKit || /\bkit\b/i.test(it.title)) && it.disc >= STATE.minDiscount).sort((a,b)=>(b.badge?1:0)-(a.badge?1:0));   // so acima do desconto escolhido; com selo de oferta primeiro
+      unsent = items.filter(it => !isAlreadySent(it.link, it.title));
+      log('Pagina '+pg+': '+todos.length+' produtos, '+items.length+(soKit?' kits':'')+' com '+STATE.minDiscount+'%+ de desconto, '+unsent.length+' novos');
+      if(!todos.length) break;
     }
-    try{ await p.waitForSelector('a[href*="MLB"]', {timeout:10000}); }catch(e){}
-    for(let k=0;k<8;k++){ await p.mouse.wheel(0,1200).catch(()=>{}); await p.waitForTimeout(1200); }   // carrega os cards (rolagem infinita)
-    console.log('Pagina:', await p.title());
-    const todos = await coletar();
-    items = todos.filter(it => it.disc >= STATE.minDiscount).sort((a,b)=>(b.badge?1:0)-(a.badge?1:0));   // so acima do desconto escolhido; com selo de oferta primeiro
-    unsent = items.filter(it => !isAlreadySent(it.link, it.title));
-    log('Pagina '+pg+': '+todos.length+' produtos, '+items.length+' com '+STATE.minDiscount+'%+ de desconto, '+unsent.length+' novos');
-    if(!todos.length) break;
-  }
+  };
+  await buscar(somenteKit, false);
+  if(somenteKit && !unsent.length){ log('Nenhum kit novo agora - enviando oferta normal'); somenteKit=false; await buscar(false, true); }
   if(!items.length) throw new Error('Nenhuma oferta com '+STATE.minDiscount+'% ou mais de desconto'+(termo?' para "'+termo+'"':'')+' (verifiquei ate 6 paginas)');
   if(!unsent.length) throw new Error('Nenhuma oferta nova: todas ja foram enviadas nos ultimos 7 dias (verifiquei 6 paginas)');
   const pool = unsent;
@@ -406,13 +418,39 @@ async function getAffiliateLinkFromMLInner(productLink, attempt=0){ if(typeof pr
   console.log('ML afiliado:', meli);
   return meli;
 }
+// ---- Variacao de texto: cada envio sorteia frases diferentes (nunca repete a anterior do mesmo grupo) ----
+// Para trocar ou acrescentar frases, edite so as listas abaixo. O titulo, os precos e o link nao mudam.
+const CARD_TEXTS = {
+  abertura:   ['🔥 Achado do dia', '👀 Olha esse preço', '💥 Preço caiu', '🛒 Oportunidade boa', '✅ Vale a pena conferir', '⭐ Promoção boa'],
+  linkLabel:  ['🔗 link promocional:', '🛒 Compre aqui:', '👉 Garanta o seu:', '🔗 Link da oferta:'],
+  aviso:      ['_*Promoção sujeita a alteração a qualquer momento*_', '_Preço e estoque podem mudar a qualquer momento_', '_*Oferta válida enquanto durar o estoque*_', '_Confira o valor final antes de comprar_'],
+  relCabeca:  ['🚨🚨🚨 OFERTA RELÂMPAGO 🚨🚨🚨', '⚡⚡ RELÂMPAGO NO AR ⚡⚡', '🚨 OFERTA RELÂMPAGO 🚨', '⏰ OFERTA POR TEMPO LIMITADO ⏰'],
+  relAviso:   ['⚡ TEMPO LIMITADO - ACABA A QUALQUER MOMENTO ⚡', '⚡ Corre: pode acabar a qualquer momento ⚡', '⏳ Só enquanto durar a oferta ⏳'],
+  relRodape:  ['🚨 CORRE QUE É RELÂMPAGO - SÓ ENQUANTO DURAR O ESTOQUE 🚨', '🏃 Aproveita agora, relâmpago some rápido 🏃', '🚨 Relâmpago: estoque limitado 🚨']
+};
+const LAST_PICK = {};
+function pickText(key, list){ let i; do{ i = Math.floor(Math.random()*list.length); }while(list.length>1 && i===LAST_PICK[key]); LAST_PICK[key]=i; return list[i]; }
+// Vantagem em kits: "Kit 10 Cuecas" -> preco por unidade
+function kitInfo(title, price){ const m = String(title||'').match(/\bkit\s*(?:com|de|c\/)?\s*(\d{1,3})\b/i); const n = m ? parseInt(m[1],10) : 0; return (n>=2 && n<=100 && price>0) ? { n, unit: price/n } : null; }
 function buildCardLocal(offer, meliLink){
-  const oldTxt = offer.priceOldNum ? `~de R$ ${fmt(offer.priceOldNum)}~\n` : '';
-  const base = `${offer.title}\n\n${oldTxt}➡por R$ ${fmt(offer.priceNowNum)} 🚨\n\n🔗 link promocional:\n${meliLink}\n\n_*Promoção sujeita a alteração a qualquer momento*_`;
-  if(offer.isLightning){
-    return `🚨🚨🚨 OFERTA RELÂMPAGO 🚨🚨🚨\n\n⚡ TEMPO LIMITADO - ACABA A QUALQUER MOMENTO ⚡\n\n${base}\n\n🚨 CORRE QUE É RELÂMPAGO - SÓ ENQUANTO DURAR O ESTOQUE 🚨`;
+  const T = CARD_TEXTS, now = offer.priceNowNum, old = offer.priceOldNum;
+  const pct = (old && old>now) ? Math.round((1-now/old)*100) : 0;
+  const abertura = pickText('abertura', T.abertura) + (pct>=10 ? ' - '+pct+'% OFF' : '');
+  let preco;
+  switch(Math.floor(Math.random()*3)){
+    case 0:  preco = (old?`~de R$ ${fmt(old)}~\n`:'') + `➡por R$ ${fmt(now)} 🚨`; break;
+    case 1:  preco = (old?`De ~R$ ${fmt(old)}~ `:'') + `por *R$ ${fmt(now)}* 🚨`; break;
+    default: preco = `💰 *R$ ${fmt(now)}*` + (old?` (era ~R$ ${fmt(old)}~)`:''); break;
   }
-  return base;
+  const vantagens = [];
+  if(old && old>now) vantagens.push(`💸 Você economiza R$ ${fmt(old-now)}`);
+  const kit = kitInfo(offer.title, now);
+  if(kit) vantagens.push(`📦 Kit com ${kit.n} - sai a R$ ${fmt(kit.unit)} cada`);
+  const corpo = `${abertura}\n\n${offer.title}\n\n${preco}\n` + (vantagens.length ? `${vantagens.join('\n')}\n` : '') + `\n${pickText('linkLabel', T.linkLabel)}\n${meliLink}\n\n${pickText('aviso', T.aviso)}`;
+  if(offer.isLightning){
+    return `${pickText('relCabeca', T.relCabeca)}\n\n${pickText('relAviso', T.relAviso)}\n\n${corpo}\n\n${pickText('relRodape', T.relRodape)}`;
+  }
+  return corpo;
 }
 
 // Dashboard HTML
@@ -489,7 +527,7 @@ async function runFlowHandler(req,res){
     if(myGen !== RUN_GEN){ log('Execucao cancelada pelo vigia - nao enviei'); return; }
     let sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(60000),body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})});
     let sendTxt = await sendRes.text(); if(sendTxt.includes('detached') || sendRes.status===500){ log('Gateway detached, esperando 5s e tentando de novo...'); await new Promise(r=>setTimeout(r,5000)); sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})}); sendTxt = await sendRes.text(); log('Retry envio gateway: '+sendRes.status); }
-    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} }
+    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ STATE.rotIdx++; if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} }
     if(!sendRes.ok) return res.json({ok:false, msg:'Gateway falhou: '+sendTxt.slice(0,200)+' - verifique se gateway esta rodando'});
     STATE.lastOffer = conv.title||scan.title||'';
     return res.json({ok:true, msg:'Enviado direto pelo dashboard! Veja o grupo.', title:STATE.lastOffer});
