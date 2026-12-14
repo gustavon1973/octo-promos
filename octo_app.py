@@ -453,6 +453,7 @@ class App(tk.Tk):
         self.interval_var = tk.StringVar(value=str(s.get("interval", "30")))
         self.search_var = tk.StringVar(value=s.get("search_term", ""))
         self.disc_var = tk.StringVar(value=str(s.get("min_discount", "25")))
+        self.rotate_var = tk.BooleanVar(value=bool(s.get("rotate", True)))
         self.start_var = tk.StringVar(value=str(s.get("start_hour", "6")))
         self.end_var = tk.StringVar(value=str(s.get("end_hour", "20")))
         self.group_var = tk.StringVar(value=s.get("group", DEFAULT_GROUP))
@@ -532,7 +533,7 @@ class App(tk.Tk):
     def save_settings(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "end_hour": self.end_var.get(),
+                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "rotate": self.rotate_var.get(), "end_hour": self.end_var.get(),
                            "group": self.group_var.get().strip(), "group_name": self.group_name_var.get()}, f, ensure_ascii=False, indent=1)
         except Exception as e:
             self.log(PANE_DASH, f"Aviso: nao consegui salvar as configuracoes ({e})")
@@ -573,6 +574,7 @@ class App(tk.Tk):
         cb.bind("<<ComboboxSelected>>", on_nicho)
         if self.query_var.get() == CUSTOM_SEARCH: self.search_entry.pack(side="left", padx=(6, 0))
         ttk.Label(cf, text="Desconto min. (%):").grid(row=0, column=4, padx=(14, 4), sticky="e")
+        ttk.Checkbutton(cf, text="Intercalar oferta / kit / relampago", variable=self.rotate_var, command=lambda: self.on_filters_change(force=True)).grid(row=1, column=4, columnspan=2, padx=(14, 0), sticky="w")
         sd = ttk.Spinbox(cf, from_=0, to=95, width=4, textvariable=self.disc_var, command=self.on_filters_change)
         sd.grid(row=0, column=5, sticky="w")
         for ev in ("<Return>", "<FocusOut>"): sd.bind(ev, self.on_filters_change)
@@ -780,8 +782,8 @@ class App(tk.Tk):
 
     def push_robot_config(self):
         # variaveis do Tk so podem ser lidas na thread principal; a rede roda numa thread a parte
-        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
-        self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"], payload["rotate"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
         threading.Thread(target=self._push_robot_config, args=(payload,), daemon=True).start()
     def _push_robot_config(self, payload):
         try:
@@ -818,7 +820,7 @@ class App(tk.Tk):
         except Exception: return 25
 
     def on_filters_change(self, ev=None, force=False):
-        cur = (self.get_query(), self.get_search(), self.safe_discount())
+        cur = (self.get_query(), self.get_search(), self.safe_discount(), self.rotate_var.get())
         changed = cur != getattr(self, "sent_filters", None)
         self.save_settings()
         if (changed or force) and self.running and self.robot_ready: self.push_robot_config()
@@ -997,7 +999,7 @@ class App(tk.Tk):
         if not (self.running and self.gw_ready and self.robot_ready) or self.run_busy or getattr(self, "cycle", False): return
         if self.query_var.get() == CUSTOM_SEARCH and not self.search_var.get().strip():
             messagebox.showwarning("Busca personalizada", "Digite o que voce quer buscar (ao lado do Nicho) ou escolha outro nicho."); return
-        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.save_settings(); self.sent_interval = payload["intervalMin"]
         self.run_busy = True; self.refresh_ui()
         self.log(PANE_DASH, "Executar Agora: iniciado (pode levar 1-2 min)...")
