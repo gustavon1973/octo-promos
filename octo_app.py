@@ -454,6 +454,11 @@ class App(tk.Tk):
         self.search_var = tk.StringVar(value=s.get("search_term", ""))
         self.disc_var = tk.StringVar(value=str(s.get("min_discount", "25")))
         self.rotate_var = tk.BooleanVar(value=bool(s.get("rotate", True)))
+        self.full_var = tk.BooleanVar(value=bool(s.get("full_only", True)))
+        self.free_var = tk.BooleanVar(value=bool(s.get("free_shipping", True)))
+        self.comm_var = tk.StringVar(value=str(s.get("min_commission", "12")))
+        self.rating_var = tk.StringVar(value=str(s.get("min_rating", "4.7")))
+        self.sales_var = tk.StringVar(value=str(s.get("min_sales", "1000")))
         self.start_var = tk.StringVar(value=str(s.get("start_hour", "6")))
         self.end_var = tk.StringVar(value=str(s.get("end_hour", "20")))
         self.group_var = tk.StringVar(value=s.get("group", DEFAULT_GROUP))
@@ -533,7 +538,7 @@ class App(tk.Tk):
     def save_settings(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "rotate": self.rotate_var.get(), "end_hour": self.end_var.get(),
+                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "rotate": self.rotate_var.get(), "min_rating": self.rating_var.get(), "full_only": self.full_var.get(), "free_shipping": self.free_var.get(), "min_commission": self.comm_var.get(), "min_sales": self.sales_var.get(), "end_hour": self.end_var.get(),
                            "group": self.group_var.get().strip(), "group_name": self.group_name_var.get()}, f, ensure_ascii=False, indent=1)
         except Exception as e:
             self.log(PANE_DASH, f"Aviso: nao consegui salvar as configuracoes ({e})")
@@ -575,6 +580,19 @@ class App(tk.Tk):
         if self.query_var.get() == CUSTOM_SEARCH: self.search_entry.pack(side="left", padx=(6, 0))
         ttk.Label(cf, text="Desconto min. (%):").grid(row=0, column=4, padx=(14, 4), sticky="e")
         ttk.Checkbutton(cf, text="Intercalar oferta / kit / relampago", variable=self.rotate_var, command=lambda: self.on_filters_change(force=True)).grid(row=1, column=4, columnspan=2, padx=(14, 0), sticky="w")
+        xf = ttk.Frame(cf); xf.grid(row=3, column=4, columnspan=2, padx=(14, 0), sticky="w")
+        ttk.Checkbutton(xf, text="ML FULL", variable=self.full_var, command=lambda: self.on_filters_change(force=True)).pack(side="left")
+        ttk.Checkbutton(xf, text="Frete gratis", variable=self.free_var, command=lambda: self.on_filters_change(force=True)).pack(side="left", padx=(8, 0))
+        ttk.Label(xf, text="  Comissao min. (%)").pack(side="left")
+        sc = ttk.Spinbox(xf, from_=0, to=50, width=4, textvariable=self.comm_var, command=self.on_filters_change); sc.pack(side="left", padx=3)
+        for ev in ("<Return>", "<FocusOut>"): sc.bind(ev, self.on_filters_change)
+        qf = ttk.Frame(cf); qf.grid(row=2, column=4, columnspan=2, padx=(14, 0), sticky="w")
+        ttk.Label(qf, text="Nota min.").pack(side="left")
+        sr = ttk.Spinbox(qf, from_=0, to=5, increment=0.1, width=4, format="%.1f", textvariable=self.rating_var, command=self.on_filters_change); sr.pack(side="left", padx=(3, 10))
+        ttk.Label(qf, text="Vendas min.").pack(side="left")
+        ss = ttk.Combobox(qf, textvariable=self.sales_var, values=["0", "100", "500", "1000", "5000", "10000"], width=6); ss.pack(side="left", padx=3)
+        for w in (sr, ss):
+            for ev in ("<Return>", "<FocusOut>", "<<ComboboxSelected>>"): w.bind(ev, self.on_filters_change)
         sd = ttk.Spinbox(cf, from_=0, to=95, width=4, textvariable=self.disc_var, command=self.on_filters_change)
         sd.grid(row=0, column=5, sticky="w")
         for ev in ("<Return>", "<FocusOut>"): sd.bind(ev, self.on_filters_change)
@@ -782,8 +800,8 @@ class App(tk.Tk):
 
     def push_robot_config(self):
         # variaveis do Tk so podem ser lidas na thread principal; a rede roda numa thread a parte
-        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
-        self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"], payload["rotate"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"], payload["rotate"], payload["minRating"], payload["minSales"], payload["fullOnly"], payload["freeShipping"], payload["minCommission"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
         threading.Thread(target=self._push_robot_config, args=(payload,), daemon=True).start()
     def _push_robot_config(self, payload):
         try:
@@ -819,8 +837,20 @@ class App(tk.Tk):
         try: return min(95, max(0, int(float(self.disc_var.get()))))
         except Exception: return 25
 
+    def safe_rating(self):
+        try: return min(5.0, max(0.0, float(self.rating_var.get().replace(",", "."))))
+        except Exception: return 4.7
+
+    def safe_commission(self):
+        try: return max(0.0, float(self.comm_var.get().replace(",", ".")))
+        except Exception: return 12.0
+
+    def safe_sales(self):
+        try: return max(0, int(float(self.sales_var.get())))
+        except Exception: return 1000
+
     def on_filters_change(self, ev=None, force=False):
-        cur = (self.get_query(), self.get_search(), self.safe_discount(), self.rotate_var.get())
+        cur = (self.get_query(), self.get_search(), self.safe_discount(), self.rotate_var.get(), self.safe_rating(), self.safe_sales(), self.full_var.get(), self.free_var.get(), self.safe_commission())
         changed = cur != getattr(self, "sent_filters", None)
         self.save_settings()
         if (changed or force) and self.running and self.robot_ready: self.push_robot_config()
@@ -999,7 +1029,7 @@ class App(tk.Tk):
         if not (self.running and self.gw_ready and self.robot_ready) or self.run_busy or getattr(self, "cycle", False): return
         if self.query_var.get() == CUSTOM_SEARCH and not self.search_var.get().strip():
             messagebox.showwarning("Busca personalizada", "Digite o que voce quer buscar (ao lado do Nicho) ou escolha outro nicho."); return
-        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.save_settings(); self.sent_interval = payload["intervalMin"]
         self.run_busy = True; self.refresh_ui()
         self.log(PANE_DASH, "Executar Agora: iniciado (pode levar 1-2 min)...")
