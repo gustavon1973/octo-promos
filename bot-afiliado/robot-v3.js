@@ -22,7 +22,7 @@ try{ if(fs.existsSync(HISTORY_FILE)){ SENT_HISTORY = JSON.parse(fs.readFileSync(
 function productKey(link){ const m=String(link||'').match(/MLB-?(\d+)/i); return m?'MLB'+m[1]:String(link||''); }
 function titleKey(t){ return String(t||'').toLowerCase().replace(/[^a-z0-9à-ú]+/g,' ').trim().slice(0,60); }
 function isAlreadySent(link, title){ const k=productKey(link), t=titleKey(title); return SENT_HISTORY.some(h=>(Date.now()-new Date(h.at).getTime()) < 7*24*60*60*1000 && (productKey(h.id)===k || (t.length>=20 && titleKey(h.title)===t))); }
-function markAsSent(id, title){ SENT_HISTORY = SENT_HISTORY.filter(h=>(Date.now()-new Date(h.at).getTime()) < 7*24*60*60*1000); SENT_HISTORY.push({id, title: title||'', at: new Date().toISOString()}); try{ fs.writeFileSync(HISTORY_FILE, JSON.stringify(SENT_HISTORY,null,2)); }catch(e){} console.log('Historico salvo: '+id+' total='+SENT_HISTORY.length+' em '+HISTORY_FILE); }
+function markAsSent(id, title, status, extra){ SENT_HISTORY = SENT_HISTORY.filter(h=>(Date.now()-new Date(h.at).getTime()) < 30*24*60*60*1000); SENT_HISTORY.push({id, title: title||'', at: new Date().toISOString(), status: status||'enviado', ...(extra||{})}); try{ fs.writeFileSync(HISTORY_FILE, JSON.stringify(SENT_HISTORY,null,2)); }catch(e){} console.log('Historico salvo: '+id+' total='+SENT_HISTORY.length+' em '+HISTORY_FILE); }
 console.log('Historico carregado: '+SENT_HISTORY.length+' promocao(oes) no historico (7 dias)');
 
 try{ if(fs.existsSync(CONFIG_FILE)) config = {...config, ...JSON.parse(fs.readFileSync(CONFIG_FILE,'utf8'))}; }catch(e){}
@@ -96,7 +96,7 @@ async function ensureChromeProfile(){
   return CHROME_PROFILE_SELECTED;
 }
 
-let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, rotate:true, rotIdx:0, query:'', groupId:'120363431982570926@g.us' };
+let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, rotate:true, rotIdx:0, minRating:4.7, minSales:1000, freeShipping:true, fullOnly:true, minCommission:12, query:'', groupId:'120363431982570926@g.us' };
 // --- Relampago 3x/dia, aleatorio ---
 // Gera 3 horarios aleatorios por dia (ex: 09:17, 14:42, 20:05). So nesses horarios ele faz relampago, resto e oferta normal.
 let LIGHTNING = { day:'', slots:[], sent:[] };
@@ -137,7 +137,13 @@ function log(msg){ const line='['+new Date().toLocaleString('pt-BR')+'] '+msg; c
 // Horario de funcionamento (automatico): das startHour ate endHour. Igual = 24h.
 function inWindow(d){ const s=STATE.startHour, e=STATE.endHour, h=d.getHours(); if(s===e) return true; return s<e ? (h>=s && h<e) : (h>=s || h<e); }
 function nextWindowStart(from){ const d=new Date(from); d.setHours(STATE.startHour,0,0,0); if(d<=from) d.setDate(d.getDate()+1); return d; }
-function applyHours(b){ if(!b) return; if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
+function parseCommission(text){   // "12% de comissao", "comissao ... 12%"
+  const t = String(text||'');
+  for(const re of [/(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?comiss/i, /comiss[ãa]o[^%\d]{0,40}(\d{1,2}(?:[.,]\d+)?)\s*%/i]){ const m=t.match(re); if(m) return parseFloat(m[1].replace(',','.')); }
+  return null;
+}
+function lowCommission(c){ return STATE.minCommission>0 && c!==null && c < STATE.minCommission; }
+function applyHours(b){ if(!b) return; if(b.freeShipping!==undefined) STATE.freeShipping=!!b.freeShipping; if(b.fullOnly!==undefined) STATE.fullOnly=!!b.fullOnly; if(b.minCommission!==undefined){ const c=parseFloat(b.minCommission); if(!isNaN(c)) STATE.minCommission=Math.max(0,c); } if(b.minRating!==undefined){ const r=parseFloat(b.minRating); if(!isNaN(r)) STATE.minRating=Math.min(5,Math.max(0,r)); } if(b.minSales!==undefined){ const v=parseInt(b.minSales,10); if(!isNaN(v)) STATE.minSales=Math.max(0,v); } if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
 function scheduleNext(){
   let t = new Date(Date.now()+STATE.intervalMin*60000);
   if(!inWindow(t)) t = nextWindowStart(new Date());   // passou do horario: retoma na proxima abertura
@@ -270,6 +276,13 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     if(await p.locator('a[href*="MLB"]').count() > 0) log('Filtro Oferta relampago aplicado');
     else { STATE.isLightning = false; u.searchParams.delete('promotion_type'); await gotoWithRetry(p, u.toString(), 'Ofertas'); log('Sem oferta relampago agora - enviando oferta normal'); }
   }
+  if(!termo && (STATE.freeShipping || STATE.fullOnly)){
+    const fu = new URL(p.url()); fu.hash='';
+    if(STATE.freeShipping) fu.searchParams.set('free_shipping','1');
+    if(STATE.fullOnly) fu.searchParams.set('fulfillment','1');
+    if(fu.toString()!==p.url()){ await gotoWithRetry(p, fu.toString(), 'Ofertas com filtros'); await p.waitForTimeout(3000); }
+    log('Filtros: '+(STATE.fullOnly?'FULL ':'')+(STATE.freeShipping?'Frete gratis ':'')+'-> '+p.url());
+  }
   const baseUrl = p.url();
   // coleta os cards carregados na pagina (aceita MLB-123 e /p/MLB123)
   const coletar = () => p.evaluate(()=>{
@@ -285,16 +298,23 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
       const card = a.closest('.ui-search-result, .poly-card, li, .andes-card');
       const txt = (card.innerText||'').replace(/\s+/g,' ');
       const dm = txt.match(/(\d{1,2})\s*%\s*OFF/i);       // primeiro "xx% OFF" do card = desconto do produto
-      out.push({ title, link: href, disc: dm ? parseInt(dm[1],10) : 0, badge: /OFERTA\s+(DO DIA|REL[ÂA]MPAGO|IMPERD)/i.test(txt) });
+      let rating = 0, sales = 0;
+      const qm = txt.match(/([1-5][.,]\d)\s*\|?\s*\+?\s*(\d[\d.,]*)\s*(mil)?\s*vendidos/i);
+      if(qm){ rating = parseFloat(qm[1].replace(',','.')); let n = qm[2]; n = /^\d{1,3}(\.\d{3})+$/.test(n) ? n.replace(/\./g,'') : n.replace(',','.'); sales = Math.round(parseFloat(n) * (qm[3] ? 1000 : 1)) || 0; }
+      const free = /gr[aá]tis/i.test(txt), full = /\bFULL\b/.test(txt) || /fulfillment|shipped-by-full|poly-component__shipped-by-full|ui-pdp-icon--full|icon-full/i.test(card.innerHTML||'');
+      out.push({ title, link: href, free, full, rating, sales, disc: dm ? parseInt(dm[1],10) : 0, badge: /OFERTA\s+(DO DIA|REL[ÂA]MPAGO|IMPERD)/i.test(txt) });
       if(out.length>=60) break;
     }
     return out;
   });
   let items=[], unsent=[];
+  // niveis de vendas: o escolhido (ex. 1000) e, se nao achar, 500 e depois 100
+  const tiers = STATE.minSales>0 ? [STATE.minSales, ...[500,100].filter(v=>v<STATE.minSales)] : [0];
   const buscar = async (soKit, recarregar) => {
-    items=[]; unsent=[];
+    items=[]; unsent=[]; STATE.lastTier = null;
+    const pool=[], seen=new Set(); let chosen=null;
     if(recarregar) await gotoWithRetry(p, baseUrl, 'Ofertas');
-    for(let pg=1; pg<=6 && !unsent.length; pg++){
+    for(let pg=1; pg<=6; pg++){
       if(pg>1){
         if(termo) await gotoWithRetry(p, searchBase+'_Desde_'+(48*(pg-1)+1)+'_NoIndex_True', 'Busca pagina '+pg);
         else { const u=new URL(baseUrl); u.searchParams.set('page', String(pg)); await gotoWithRetry(p, u.toString(), 'Ofertas pagina '+pg); }
@@ -303,20 +323,26 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
       for(let k=0;k<8;k++){ await p.mouse.wheel(0,1200).catch(()=>{}); await p.waitForTimeout(1200); }   // carrega os cards (rolagem infinita)
       console.log('Pagina:', await p.title());
       const todos = await coletar();
-      items = todos.filter(it => (!soKit || /\bkit\b/i.test(it.title)) && it.disc >= STATE.minDiscount).sort((a,b)=>(b.badge?1:0)-(a.badge?1:0));   // so acima do desconto escolhido; com selo de oferta primeiro
-      unsent = items.filter(it => !isAlreadySent(it.link, it.title));
-      log('Pagina '+pg+': '+todos.length+' produtos, '+items.length+(soKit?' kits':'')+' com '+STATE.minDiscount+'%+ de desconto, '+unsent.length+' novos');
+      for(const it of todos){ const k=productKey(it.link); if(!seen.has(k)){ seen.add(k); pool.push(it); } }
+      // qualificados: desconto, nota e (se kit) titulo; depois o nivel de vendas mais alto que tenha produto novo
+      items = pool.filter(it => it.disc >= STATE.minDiscount && (!termo || !STATE.freeShipping || it.free) && (!soKit || /\bkit\b/i.test(it.title)) && (STATE.minRating<=0 || it.rating >= STATE.minRating));
+      chosen = null;
+      for(const t of tiers){ const c = items.filter(it => it.sales >= t && !isAlreadySent(it.link, it.title)); if(c.length){ chosen = { t, list: c }; break; } }
+      log('Pagina '+pg+': '+todos.length+' produtos, '+items.length+(soKit?' kits':'')+' com '+STATE.minDiscount+'%+ e nota '+STATE.minRating+'+, '+(chosen ? chosen.list.length+' novos (vendas +'+chosen.t+')' : '0 novos'));
+      if(chosen && (chosen.t===tiers[0] || pg>=3)) break;   // melhor nivel achado, ou nivel menor depois de 3 paginas
       if(!todos.length) break;
     }
+    if(chosen){ STATE.lastTier = chosen.t; unsent = chosen.list
+      .sort((a,b)=>(termo && STATE.fullOnly ? (b.full?1:0)-(a.full?1:0) : 0) || (b.badge?1:0)-(a.badge?1:0) || b.sales-a.sales); if(chosen.t!==tiers[0]) log('Nenhum produto com +'+tiers[0]+' vendidos - usei +'+chosen.t); }
   };
   await buscar(somenteKit, false);
   if(somenteKit && !unsent.length){ log('Nenhum kit novo agora - enviando oferta normal'); somenteKit=false; await buscar(false, true); }
-  if(!items.length) throw new Error('Nenhuma oferta com '+STATE.minDiscount+'% ou mais de desconto'+(termo?' para "'+termo+'"':'')+' (verifiquei ate 6 paginas)');
+  if(!items.length) throw new Error('Nenhuma oferta com '+STATE.minDiscount+'% de desconto, nota '+STATE.minRating+'+ e '+(tiers[tiers.length-1])+'+ vendidos'+(termo?' para "'+termo+'"':'')+' (verifiquei ate 6 paginas)');
   if(!unsent.length) throw new Error('Nenhuma oferta nova: todas ja foram enviadas nos ultimos 7 dias (verifiquei 6 paginas)');
   const pool = unsent;
   // Embaralha o pool e pega um aleatorio entre os 10 primeiros nao enviados
   const shuffled = [...pool].sort(()=>Math.random()-0.5);
-  const first = shuffled[0];
+  for(const first of shuffled.slice(0,8)){
   STATE.lastLink = first.link; console.log('Sorteio: ' + items.length + ' ofertas, ' + unsent.length + ' nao enviadas, sorteado: ' + (first.title||first.link));
   // Abre oferta sorteada pra pegar preco real
   await p.goto(first.link, { waitUntil:'domcontentloaded', timeout:60000 });
@@ -354,18 +380,28 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     const offEls = [...pdp.querySelectorAll('*')].filter(e => /\d+\s*%\s*OFF/i.test(e.innerText||'') && (e.innerText||'').length < 20).sort((a,b)=>(a.innerText||'').length-(b.innerText||'').length);
     if(offEls.length){ const mm=(offEls[0].innerText||'').match(/(\d+)\s*%\s*OFF/i); if(mm) offTxt = mm[1]+'% OFF'; }
     const pix = /no\s+pix/i.test((pdp.innerText||'').slice(0,600));
-    return { title, priceTxt, oldTxt, offTxt, pix };
+    return { title, priceTxt, oldTxt, offTxt, pix, body: (document.body.innerText||'').slice(0,60000) };
   });
+  const c1 = parseCommission(detail.body);
+  if(lowCommission(c1)){ log('Comissao '+c1+'% < '+STATE.minCommission+'% - pulando: '+(first.title||first.link)); try{ markAsSent(first.link, first.title||'', 'descartado: comissao '+c1+'%'); }catch(e){} continue; }
+  let meli = '';
+  try{ meli = await getAffiliateLinkFromML(first.link); }
+  catch(e){
+    if(e.lowCommission){ log('Comissao '+e.value+'% < '+STATE.minCommission+'% - pulando: '+(first.title||first.link)); try{ markAsSent(first.link, first.title||'', 'descartado: comissao '+e.value+'%'); }catch(_){} continue; }
+    if(String(e.message).includes('detached')){ page=null; meli = await getAffiliateLinkFromML(first.link); } else throw e;
+  }
   console.log('Preco produto principal: ' + detail.title + ' | agora=' + detail.priceTxt + ' | antes=' + detail.oldTxt + ' | ' + detail.offTxt);
   const offNum = parseInt((detail.offTxt||'').match(/(\d+)%/)?.[1]||'0',10)||0;
-  return { title: detail.title||first.title, link: first.link, priceNowNum: toNum(detail.priceTxt), priceOldNum: toNum(detail.oldTxt), discountPercent: offNum, pix: !!detail.pix, isLightning: !!STATE.isLightning };
+  return { title: detail.title||first.title, link: first.link, priceNowNum: toNum(detail.priceTxt), priceOldNum: toNum(detail.oldTxt), discountPercent: offNum, pix: !!detail.pix, isLightning: !!STATE.isLightning, affiliateLink: meli, imageUrl: STATE.lastImage, commission: c1 };
+  }
+  throw new Error('Nenhuma das 8 ofertas verificadas tem comissao >= '+STATE.minCommission+'%');
 }
 
 function withTimeout(promise, ms, msg){ let t; return Promise.race([promise, new Promise((_,rej)=>{ t=setTimeout(()=>rej(new Error(msg)),ms); })]).finally(()=>clearTimeout(t)); }
 async function getAffiliateLinkFromML(productLink, attempt=0){
   STATE.lastImage = '';
   try{ return await withTimeout(getAffiliateLinkFromMLInner(productLink, attempt), 120000, 'Gerar link do ML demorou mais de 2 min (travou) - veja bot-afiliado/debug-compartilhar.png'); }
-  catch(e){ try{ if(page) await page.screenshot({path:path.join(__dirname,'debug-compartilhar.png')}); }catch(_){} throw e; }
+  catch(e){ if(!e.lowCommission){ try{ if(page) await page.screenshot({path:path.join(__dirname,'debug-compartilhar.png')}); }catch(_){} } throw e; }
 }
 async function getAffiliateLinkFromMLInner(productLink, attempt=0){ if(typeof productLink==='object' && productLink){ productLink = productLink.link || productLink.url || productLink.offer?.link || productLink; } if(typeof productLink!=='string' || !productLink){ throw new Error('Link do produto vazio - scan retornou sem link'); }
   let p = await getPage();
@@ -382,6 +418,8 @@ async function getAffiliateLinkFromMLInner(productLink, attempt=0){ if(typeof pr
     throw new Error('Botao Compartilhar nao achado. Logado como Octo? '+isLogged+' - Verifica Chrome: tem que aparecer Octo no canto superior');
   }
   await p.waitForTimeout(2000);
+  try{ const cm = parseCommission(await p.evaluate(()=>document.body.innerText||'')); STATE.lastCommission = cm; if(lowCommission(cm)) throw Object.assign(new Error('COMISSAO_BAIXA: '+cm+'%'), {lowCommission:true, value:cm}); }
+  catch(e){ if(e.lowCommission) throw e; }
   // Pega o link do popup Compartilhar: (1) texto/campo perto do botao, (2) captura o que o botao "Link do produto" copia, (3) clipboard
   const extractMeli = (fr)=> fr.evaluate(()=>{
     const re=/https:\/\/meli\.la\/[A-Za-z0-9_-]+/;
@@ -496,9 +534,9 @@ app.post('/scan-offers', async(req,res)=>{
 });
 app.post('/convert-card', async(req,res)=>{ if(Array.isArray(req.body)) req.body=req.body[0]||{}; if(req.body && req.body.offer) req.body={...req.body.offer, ...req.body}; if(req.body && !req.body.link && req.body.url) req.body.link=req.body.url;
   try{
-    const {link, title, priceNowNum, priceOldNum, discountPercent, pix}=req.body||{};
-    if(!(Number(priceNowNum) > 0)){ try{ markAsSent(link||'unknown', title||''); }catch(e){} log('Preco nao encontrado em: '+(title||link)+' - NAO enviada'); return res.status(422).json({ error:'Preco nao encontrado na pagina do produto - oferta descartada' }); }
-    let meli; try{ meli = await getAffiliateLinkFromML(link); }catch(e){ if(String(e.message).includes('detached')){ console.log('Detached Frame, tentando de novo...'); page=null; meli = await getAffiliateLinkFromML(link); } else throw e; }
+    const {link, title, priceNowNum, priceOldNum, discountPercent, pix, affiliateLink}=req.body||{};
+    if(!(Number(priceNowNum) > 0)){ try{ markAsSent(link||'unknown', title||'', 'descartado: sem preco'); }catch(e){} log('Preco nao encontrado em: '+(title||link)+' - NAO enviada'); return res.status(422).json({ error:'Preco nao encontrado na pagina do produto - oferta descartada' }); }
+    let meli = affiliateLink || ''; try{ if(!meli) meli = await getAffiliateLinkFromML(link); }catch(e){ if(String(e.message).includes('detached')){ console.log('Detached Frame, tentando de novo...'); page=null; meli = await getAffiliateLinkFromML(link); } else throw e; }
     const cardText = buildCardLocal({title, priceNowNum, priceOldNum, discountPercent, pix, isLightning: req.body.isLightning || STATE.isLightning}, meli);
     res.json({ cardText, affiliateLink: meli, title, imageUrl: STATE.lastImage });
   }catch(e){ console.error(e); res.status(500).json({error:e.message}); }
@@ -527,16 +565,16 @@ async function runFlowHandler(req,res){
     const scan = await scanRes.json();
     log('Scan: '+(scan.title||scan.error||'ok'));
     if(!scanRes.ok) return res.json({ok:false, msg:'Scan falhou: '+(scan.error||scanRes.status)});
-    const convPayload = scan.offer || (Array.isArray(scan)?scan[0]:scan) || scan; const convRes = await fetch('http://127.0.0.1:3001/convert-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({link: convPayload.link||convPayload.url, title: convPayload.title, priceNowNum: convPayload.priceNowNum, priceOldNum: convPayload.priceOldNum, pix: convPayload.pix})});
+    const convPayload = scan.offer || (Array.isArray(scan)?scan[0]:scan) || scan; const convRes = await fetch('http://127.0.0.1:3001/convert-card',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({link: convPayload.link||convPayload.url, title: convPayload.title, priceNowNum: convPayload.priceNowNum, priceOldNum: convPayload.priceOldNum, pix: convPayload.pix, affiliateLink: convPayload.affiliateLink})});
     const conv = await convRes.json();
     log('Card: '+(conv.cardText?conv.cardText.slice(0,80):conv.error||'ok'));
     if(!convRes.ok) return res.json({ok:false, msg:'Card falhou: '+(conv.error||convRes.status)});
-    if(!conv.imageUrl){ try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} log('Oferta sem imagem - NAO enviada'); return res.json({ok:false, msg:'Oferta sem imagem, nao enviei. Sera sorteada outra na proxima.'}); }
+    if(!conv.imageUrl){ try{ markAsSent(STATE.lastLink || 'unknown', conv.title||'', 'descartado: sem imagem'); }catch(e){} log('Oferta sem imagem - NAO enviada'); return res.json({ok:false, msg:'Oferta sem imagem, nao enviei. Sera sorteada outra na proxima.'}); }
     log('Card pronto, aguardando 5s antes de enviar...'); await new Promise(r=>setTimeout(r,5000));
     if(myGen !== RUN_GEN){ log('Execucao cancelada pelo vigia - nao enviei'); return; }
     let sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(60000),body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})});
     let sendTxt = await sendRes.text(); if(sendTxt.includes('detached') || sendRes.status===500){ log('Gateway detached, esperando 5s e tentando de novo...'); await new Promise(r=>setTimeout(r,5000)); sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})}); sendTxt = await sendRes.text(); log('Retry envio gateway: '+sendRes.status); }
-    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ STATE.rotIdx++; if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||''); }catch(e){} }
+    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ STATE.rotIdx++; if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||'', 'enviado', { price: convPayload.priceNowNum, tipo: STATE.isLightning ? 'relampago' : (/\bkit\b/i.test(conv.title||'') ? 'kit' : 'oferta'), afiliado: conv.affiliateLink||'' }); }catch(e){} log('ENVIADO: '+new Date().toLocaleTimeString('pt-BR')+' - '+(conv.title||'')+' | R$ '+fmt(convPayload.priceNowNum)); }
     if(!sendRes.ok) return res.json({ok:false, msg:'Gateway falhou: '+sendTxt.slice(0,200)+' - verifique se gateway esta rodando'});
     STATE.lastOffer = conv.title||scan.title||'';
     return res.json({ok:true, msg:'Enviado direto pelo dashboard! Veja o grupo.', title:STATE.lastOffer});
