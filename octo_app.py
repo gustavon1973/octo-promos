@@ -642,6 +642,20 @@ class App(tk.Tk):
             txt.insert("end", f"--- {name} - log embutido ---\n")
             self.texts[name] = txt
             if name != PANE_DASH: self.runners[name] = ProcRunner(name, self.queues)
+        hf_tab = ttk.Frame(self.notebook); self.notebook.add(hf_tab, text="Enviados")
+        self.hist_info = ttk.Label(hf_tab, text="", foreground="#374151"); self.hist_info.pack(anchor="w", padx=6, pady=(4, 2))
+        hw = ttk.Frame(hf_tab); hw.pack(fill="both", expand=True)
+        cols = ("hora", "status", "produto")
+        self.hist_tree = ttk.Treeview(hw, columns=cols, show="headings", height=8)
+        for c, t, w in (("hora", "Data / hora", 120), ("status", "Situacao", 150), ("produto", "Produto (duplo clique abre o link)", 560)):
+            self.hist_tree.heading(c, text=t); self.hist_tree.column(c, width=w, anchor="w")
+        hsb = ttk.Scrollbar(hw, orient="vertical", command=self.hist_tree.yview); self.hist_tree.configure(yscrollcommand=hsb.set)
+        self.hist_tree.pack(side="left", fill="both", expand=True); hsb.pack(side="right", fill="y")
+        self.hist_links = {}
+        self.hist_tree.bind("<Double-1>", lambda e: self.open_history_link())
+        self.hist_tree.tag_configure("ok", foreground="#15803d"); self.hist_tree.tag_configure("skip", foreground="#9ca3af")
+        self.hist_sig = None
+        self.after(500, self.refresh_history)
         self.qr_panel = ttk.LabelFrame(self.main, text="Conectar o WhatsApp", padding=10)
         ttk.Label(self.qr_panel, justify="left", wraplength=400, font=("Segoe UI", 10),
                   text="1. Abra o WhatsApp no celular\n2. Toque em Configuracoes > Aparelhos conectados\n3. Toque em Conectar um aparelho\n4. Aponte a camera para este QR code").pack(anchor="w", pady=(0, 8))
@@ -693,6 +707,37 @@ class App(tk.Tk):
                 else: col += 1
 
     def log(self, pane, msg): self.queues.put((pane, msg))
+
+    # ---------- aba "Enviados": le o sent-history.json (continua la depois de fechar o app) ----------
+    def refresh_history(self):
+        try:
+            path = os.path.join(BOT_DIR, "sent-history.json")
+            sig = (os.path.getmtime(path), os.path.getsize(path)) if os.path.isfile(path) else None
+            if sig != self.hist_sig:
+                self.hist_sig = sig
+                data = []
+                if sig:
+                    with open(path, encoding="utf-8") as f: data = json.load(f)
+                self.hist_tree.delete(*self.hist_tree.get_children()); self.hist_links = {}
+                from datetime import datetime, timezone
+                ok = 0; skip = 0
+                for h in sorted(data, key=lambda x: x.get("at", ""), reverse=True)[:300]:
+                    try: when = datetime.fromisoformat(h["at"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
+                    except Exception: when = "?"
+                    st = h.get("status") or "registrado"
+                    if st == "enviado": ok += 1
+                    elif st.startswith("descartado"): skip += 1
+                    price = f"  -  R$ {h['price']:.2f}".replace(".", ",") if isinstance(h.get("price"), (int, float)) and h.get("price") else ""
+                    iid = self.hist_tree.insert("", "end", values=(when, st, (h.get("title") or h.get("id") or "") + price), tags=("ok" if st == "enviado" else "skip",))
+                    self.hist_links[iid] = h.get("id", "")
+                self.hist_info.config(text=f"{ok} enviado(s) e {skip} descartado(s) nos ultimos dias. Estes produtos nao sao enviados de novo (7 dias).")
+        except Exception:
+            pass
+        self.after(5000, self.refresh_history)
+
+    def open_history_link(self):
+        sel = self.hist_tree.selection()
+        if sel and self.hist_links.get(sel[0], "").startswith("http"): webbrowser.open(self.hist_links[sel[0]])
     def ui(self, fn): self.queues.put(("__ui__", fn))
 
     def drain(self):
