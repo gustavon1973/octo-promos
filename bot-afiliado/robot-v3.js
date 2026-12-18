@@ -123,7 +123,7 @@ async function ensureChromeProfile(){
   return CHROME_PROFILE_SELECTED;
 }
 
-let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, rotate:true, rotIdx:0, minRating:4.7, minSales:1000, freeShipping:true, fullOnly:true, minCommission:12, query:'', groupId:'120363431982570926@g.us' };
+let STATE={ ofertasMode:'todas', lastRun:null, nextRun:null, lastOffer:null, logs:[], intervalMin:30, startHour:6, endHour:20, searchTerm:'', minDiscount:25, rotate:true, rotIdx:0, minRating:4.7, minSales:1000, freeShipping:true, fullOnly:true, minCommission:12, maxPrice:500, query:'', groupId:'120363431982570926@g.us' };
 // --- Relampago 3x/dia, aleatorio ---
 // Gera 3 horarios aleatorios por dia (ex: 09:17, 14:42, 20:05). So nesses horarios ele faz relampago, resto e oferta normal.
 let LIGHTNING = { day:'', slots:[], sent:[] };
@@ -166,11 +166,11 @@ function inWindow(d){ const s=STATE.startHour, e=STATE.endHour, h=d.getHours(); 
 function nextWindowStart(from){ const d=new Date(from); d.setHours(STATE.startHour,0,0,0); if(d<=from) d.setDate(d.getDate()+1); return d; }
 function parseCommission(text){   // "12% de comissao", "comissao ... 12%"
   const t = String(text||'');
-  for(const re of [/(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?comiss/i, /comiss[ãa]o[^%\d]{0,40}(\d{1,2}(?:[.,]\d+)?)\s*%/i]){ const m=t.match(re); if(m) return parseFloat(m[1].replace(',','.')); }
+  for(const re of [/GANHOS\s*(\d{1,2}(?:[.,]\d+)?)\s*%/i, /(\d{1,2}(?:[.,]\d+)?)\s*%\s*(?:de\s+)?comiss/i, /comiss[ãa]o[^%\d]{0,40}(\d{1,2}(?:[.,]\d+)?)\s*%/i]){ const m=t.match(re); if(m) return parseFloat(m[1].replace(',','.')); }
   return null;
 }
 function lowCommission(c){ return STATE.minCommission>0 && c!==null && c < STATE.minCommission; }
-function applyHours(b){ if(!b) return; if(b.freeShipping!==undefined) STATE.freeShipping=!!b.freeShipping; if(b.fullOnly!==undefined) STATE.fullOnly=!!b.fullOnly; if(b.minCommission!==undefined){ const c=parseFloat(b.minCommission); if(!isNaN(c)) STATE.minCommission=Math.max(0,c); } if(b.minRating!==undefined){ const r=parseFloat(b.minRating); if(!isNaN(r)) STATE.minRating=Math.min(5,Math.max(0,r)); } if(b.minSales!==undefined){ const v=parseInt(b.minSales,10); if(!isNaN(v)) STATE.minSales=Math.max(0,v); } if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
+function applyHours(b){ if(!b) return; if(b.maxPrice!==undefined){ const m=parseFloat(b.maxPrice); if(!isNaN(m)) STATE.maxPrice=Math.max(0,m); } if(b.freeShipping!==undefined) STATE.freeShipping=!!b.freeShipping; if(b.fullOnly!==undefined) STATE.fullOnly=!!b.fullOnly; if(b.minCommission!==undefined){ const c=parseFloat(b.minCommission); if(!isNaN(c)) STATE.minCommission=Math.max(0,c); } if(b.minRating!==undefined){ const r=parseFloat(b.minRating); if(!isNaN(r)) STATE.minRating=Math.min(5,Math.max(0,r)); } if(b.minSales!==undefined){ const v=parseInt(b.minSales,10); if(!isNaN(v)) STATE.minSales=Math.max(0,v); } if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
 function scheduleNext(){
   let t = new Date(Date.now()+STATE.intervalMin*60000);
   if(!inWindow(t)) t = nextWindowStart(new Date());   // passou do horario: retoma na proxima abertura
@@ -303,12 +303,13 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     if(await p.locator('a[href*="MLB"]').count() > 0) log('Filtro Oferta relampago aplicado');
     else { STATE.isLightning = false; u.searchParams.delete('promotion_type'); await gotoWithRetry(p, u.toString(), 'Ofertas'); log('Sem oferta relampago agora - enviando oferta normal'); }
   }
-  if(!termo && (STATE.freeShipping || STATE.fullOnly)){
+  if(!termo && (STATE.freeShipping || STATE.fullOnly || STATE.maxPrice>0)){
     const fu = new URL(p.url()); fu.hash='';
     if(STATE.freeShipping) fu.searchParams.set('free_shipping','1');
     if(STATE.fullOnly) fu.searchParams.set('fulfillment','1');
+    if(STATE.maxPrice>0) fu.searchParams.set('price','0.0-'+STATE.maxPrice.toFixed(1));
     if(fu.toString()!==p.url()){ await gotoWithRetry(p, fu.toString(), 'Ofertas com filtros'); await p.waitForTimeout(3000); }
-    log('Filtros: '+(STATE.fullOnly?'FULL ':'')+(STATE.freeShipping?'Frete gratis ':'')+'-> '+p.url());
+    log('Filtros: '+(STATE.fullOnly?'FULL ':'')+(STATE.freeShipping?'Frete gratis ':'')+(STATE.maxPrice>0?'ate R$ '+STATE.maxPrice+' ':'')+'-> '+p.url());
   }
   const baseUrl = p.url();
   // coleta os cards carregados na pagina (aceita MLB-123 e /p/MLB123)
@@ -409,10 +410,15 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
     const pix = /no\s+pix/i.test((pdp.innerText||'').slice(0,600));
     return { title, priceTxt, oldTxt, offTxt, pix, body: (document.body.innerText||'').slice(0,60000) };
   });
-  const c1 = parseCommission(detail.body);
+  let c1 = parseCommission(detail.body);
+  if(c1===null && STATE.minCommission>0){ await p.waitForTimeout(3000); try{ c1 = parseCommission(await p.evaluate(()=>document.body.innerText||'')); }catch(e){} }   // a barra de afiliado pode demorar a carregar
+  const precoPag = toNum(detail.priceTxt);
+  log('Candidato: '+(first.title||first.link).slice(0,70)+' | R$ '+(precoPag?fmt(precoPag):'?')+' | comissao '+(c1===null?'NAO LIDA':c1+'%'));
+  if(STATE.maxPrice>0 && precoPag>STATE.maxPrice){ log('Preco R$ '+fmt(precoPag)+' > maximo R$ '+STATE.maxPrice+' - pulando'); try{ markAsSent(first.link, first.title||'', 'descartado: preco R$ '+fmt(precoPag)+' acima do maximo'); }catch(e){} continue; }
   if(lowCommission(c1)){ log('Comissao '+c1+'% < '+STATE.minCommission+'% - pulando: '+(first.title||first.link)); try{ markAsSent(first.link, first.title||'', 'descartado: comissao '+c1+'%'); }catch(e){} continue; }
   let meli = '';
-  try{ meli = await getAffiliateLinkFromML(first.link); }
+  log('Gerando o link de afiliado...');
+  try{ meli = await getAffiliateLinkFromML(first.link); log('Link de afiliado OK: '+meli); }
   catch(e){
     if(e.lowCommission){ log('Comissao '+e.value+'% < '+STATE.minCommission+'% - pulando: '+(first.title||first.link)); try{ markAsSent(first.link, first.title||'', 'descartado: comissao '+e.value+'%'); }catch(_){} continue; }
     if(String(e.message).includes('detached')){ page=null; meli = await getAffiliateLinkFromML(first.link); } else throw e;
