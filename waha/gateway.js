@@ -7,7 +7,7 @@ const qrcode = require('qrcode-terminal');
 const express = require('express');
 const app = express();
 app.use((req,res,next)=>{ res.header('Access-Control-Allow-Origin','*'); res.header('Access-Control-Allow-Headers','Content-Type, X-Api-Key, Authorization'); res.header('Access-Control-Allow-Methods','GET,POST,PUT,DELETE,OPTIONS'); if(req.method==='OPTIONS') return res.sendStatus(200); next(); });
-app.use(express.json());
+app.use(express.json({ limit: '20mb' }));
 
 const API_KEY = process.env.API_KEY || 'octo123456';
 const fsx = require('fs');
@@ -54,15 +54,19 @@ async function restartClient(){
 }
 app.post('/api/sendText', async (req, res) => {
   if(req.headers['x-api-key'] !== API_KEY) return res.status(401).json({ error: 'API Key errada' });
-  const { chatId, text, imageUrl } = req.body;
+  const { chatId, text, imageUrl, imageBase64, imageMime } = req.body;
   try {
-    if(imageUrl){
-      // envia a foto com o card como legenda: a mensagem so sai com a imagem ja baixada
+    let sent = null;
+    if(imageBase64){
+      sent = await client.sendMessage(chatId, new MessageMedia(imageMime || 'image/jpeg', imageBase64, 'oferta.jpg'), { caption: text });
+    } else if(imageUrl){
       const media = await MessageMedia.fromUrl(imageUrl.replace(/\.webp(?=$|\?)/, '.jpg'), { unsafeMime: true });
       if(!/^image\/(jpe?g|png)/.test(media.mimetype||'')) throw new Error('Imagem invalida: ' + media.mimetype);
-      await client.sendMessage(chatId, media, { caption: text });
-    } else await client.sendMessage(chatId, text);
-    return res.json({ ok: true });
+      sent = await client.sendMessage(chatId, media, { caption: text });
+    } else sent = await client.sendMessage(chatId, text);
+    const hasMedia = !!(sent && sent.hasMedia);
+    console.log('Enviado para', chatId, '| com imagem:', hasMedia);
+    return res.json({ ok: true, hasMedia });
   }
   catch(e){
     console.log('Send falhou:', e.message);
