@@ -653,7 +653,7 @@ class App(tk.Tk):
         self.hist_tree.pack(side="left", fill="both", expand=True); hsb.pack(side="right", fill="y")
         self.hist_links = {}
         self.hist_tree.bind("<Double-1>", lambda e: self.open_history_link())
-        self.hist_tree.tag_configure("ok", foreground="#15803d"); self.hist_tree.tag_configure("skip", foreground="#9ca3af")
+        self.hist_tree.tag_configure("ok", foreground="#15803d"); self.hist_tree.tag_configure("skip", foreground="#9ca3af"); self.hist_tree.tag_configure("warn", foreground="#c2410c")
         self.hist_sig = None
         self.after(500, self.refresh_history)
         self.qr_panel = ttk.LabelFrame(self.main, text="Conectar o WhatsApp", padding=10)
@@ -726,9 +726,9 @@ class App(tk.Tk):
                     except Exception: when = "?"
                     st = h.get("status") or "registrado"
                     if st == "enviado": ok += 1
-                    elif st.startswith("descartado"): skip += 1
+                    elif st.startswith("descartado") or st.startswith("incerto") or st.startswith("falha"): skip += 1
                     price = f"  -  R$ {h['price']:.2f}".replace(".", ",") if isinstance(h.get("price"), (int, float)) and h.get("price") else ""
-                    iid = self.hist_tree.insert("", "end", values=(when, st, (h.get("title") or h.get("id") or "") + price), tags=("ok" if st == "enviado" else "skip",))
+                    iid = self.hist_tree.insert("", "end", values=(when, st, (h.get("title") or h.get("id") or "") + price), tags=("ok" if st == "enviado" else ("warn" if st.startswith(("incerto", "falha", "enviando")) else "skip"),))
                     self.hist_links[iid] = h.get("id", "")
                 self.hist_info.config(text=f"{ok} enviado(s) e {skip} descartado(s) nos ultimos dias. Estes produtos nao sao enviados de novo (7 dias).")
         except Exception:
