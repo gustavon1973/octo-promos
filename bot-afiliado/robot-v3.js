@@ -22,7 +22,34 @@ try{ if(fs.existsSync(HISTORY_FILE)){ SENT_HISTORY = JSON.parse(fs.readFileSync(
 function productKey(link){ const m=String(link||'').match(/MLB-?(\d+)/i); return m?'MLB'+m[1]:String(link||''); }
 function titleKey(t){ return String(t||'').toLowerCase().replace(/[^a-z0-9à-ú]+/g,' ').trim().slice(0,60); }
 function isAlreadySent(link, title){ const k=productKey(link), t=titleKey(title); return SENT_HISTORY.some(h=>(Date.now()-new Date(h.at).getTime()) < 7*24*60*60*1000 && (productKey(h.id)===k || (t.length>=20 && titleKey(h.title)===t))); }
-function markAsSent(id, title, status, extra){ SENT_HISTORY = SENT_HISTORY.filter(h=>(Date.now()-new Date(h.at).getTime()) < 30*24*60*60*1000); SENT_HISTORY.push({id, title: title||'', at: new Date().toISOString(), status: status||'enviado', ...(extra||{})}); try{ fs.writeFileSync(HISTORY_FILE, JSON.stringify(SENT_HISTORY,null,2)); }catch(e){} console.log('Historico salvo: '+id+' total='+SENT_HISTORY.length+' em '+HISTORY_FILE); }
+function saveHistory(){
+  const data = JSON.stringify(SENT_HISTORY,null,2);
+  try{ const tmp=HISTORY_FILE+'.tmp'; fs.writeFileSync(tmp, data); fs.renameSync(tmp, HISTORY_FILE); return true; }
+  catch(e){ try{ fs.writeFileSync(HISTORY_FILE, data); return true; }catch(e2){ console.log('ERRO ao gravar o historico: '+e2.message); try{ log('ERRO ao gravar o historico: '+e2.message); }catch(_){} return false; } }
+}
+function markAsSent(id, title, status, extra){
+  SENT_HISTORY = SENT_HISTORY.filter(h=>(Date.now()-new Date(h.at).getTime()) < 30*24*60*60*1000);
+  const entry = {id, title: title||'', at: new Date().toISOString(), status: status||'enviado', ...(extra||{})};
+  SENT_HISTORY.push(entry); saveHistory();
+  console.log('Historico: ['+entry.status+'] '+id+' total='+SENT_HISTORY.length);
+  return entry;
+}
+// Baixa a foto aqui no robo: so envia se a imagem realmente chegou (jpg/png). O ML serve .jpg no mesmo caminho do .webp.
+async function baixarImagem(url){
+  if(!url) return null;
+  for(const u of [...new Set([String(url).replace(/\.webp(?=$|\?)/i,'.jpg'), String(url)])]){
+    try{
+      const r = await fetch(u, { headers:{'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36','Referer':'https://www.mercadolivre.com.br/'}, signal: AbortSignal.timeout(20000) });
+      if(!r.ok) continue;
+      const mt = (r.headers.get('content-type')||'').split(';')[0].trim().toLowerCase();
+      if(!/^image\/(jpeg|jpg|png)$/.test(mt)) continue;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if(buf.length < 4000 || buf.length > 8*1024*1024) continue;
+      return { mimetype: mt==='image/jpg' ? 'image/jpeg' : mt, base64: buf.toString('base64'), size: buf.length };
+    }catch(e){ console.log('Imagem falhou '+u+': '+e.message); }
+  }
+  return null;
+}
 console.log('Historico carregado: '+SENT_HISTORY.length+' promocao(oes) no historico (7 dias)');
 
 try{ if(fs.existsSync(CONFIG_FILE)) config = {...config, ...JSON.parse(fs.readFileSync(CONFIG_FILE,'utf8'))}; }catch(e){}
@@ -570,12 +597,29 @@ async function runFlowHandler(req,res){
     log('Card: '+(conv.cardText?conv.cardText.slice(0,80):conv.error||'ok'));
     if(!convRes.ok) return res.json({ok:false, msg:'Card falhou: '+(conv.error||convRes.status)});
     if(!conv.imageUrl){ try{ markAsSent(STATE.lastLink || 'unknown', conv.title||'', 'descartado: sem imagem'); }catch(e){} log('Oferta sem imagem - NAO enviada'); return res.json({ok:false, msg:'Oferta sem imagem, nao enviei. Sera sorteada outra na proxima.'}); }
-    log('Card pronto, aguardando 5s antes de enviar...'); await new Promise(r=>setTimeout(r,5000));
+    const img = await baixarImagem(conv.imageUrl);
+    if(!img){ try{ markAsSent(STATE.lastLink || 'unknown', conv.title||'', 'descartado: imagem nao baixou'); }catch(e){} log('Imagem nao baixou ('+conv.imageUrl+') - NAO enviada'); return res.json({ok:false, msg:'Nao consegui baixar a foto do produto; nao enviei. Sera sorteada outra na proxima.'}); }
+    log('Imagem OK ('+Math.round(img.size/1024)+' KB, '+img.mimetype+'). Card pronto, aguardando 5s antes de enviar...'); await new Promise(r=>setTimeout(r,5000));
     if(myGen !== RUN_GEN){ log('Execucao cancelada pelo vigia - nao enviei'); return; }
-    let sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(60000),body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})});
-    let sendTxt = await sendRes.text(); if(sendTxt.includes('detached') || sendRes.status===500){ log('Gateway detached, esperando 5s e tentando de novo...'); await new Promise(r=>setTimeout(r,5000)); sendRes = await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageUrl:conv.imageUrl})}); sendTxt = await sendRes.text(); log('Retry envio gateway: '+sendRes.status); }
-    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200)); if(sendRes.ok){ STATE.rotIdx++; if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel); try{ markAsSent(STATE.lastLink || 'unknown', conv.title||'', 'enviado', { price: convPayload.priceNowNum, tipo: STATE.isLightning ? 'relampago' : (/\bkit\b/i.test(conv.title||'') ? 'kit' : 'oferta'), afiliado: conv.affiliateLink||'' }); }catch(e){} log('ENVIADO: '+new Date().toLocaleTimeString('pt-BR')+' - '+(conv.title||'')+' | R$ '+fmt(convPayload.priceNowNum)); }
-    if(!sendRes.ok) return res.json({ok:false, msg:'Gateway falhou: '+sendTxt.slice(0,200)+' - verifique se gateway esta rodando'});
+    // registra ANTES de enviar: se qualquer coisa falhar no meio, este produto nunca e reenviado
+    const tipoEnvio = STATE.isLightning ? 'relampago' : (/\bkit\b/i.test(conv.title||'') ? 'kit' : 'oferta');
+    const entry = markAsSent(STATE.lastLink || 'unknown', conv.title||'', 'enviando', { price: convPayload.priceNowNum, tipo: tipoEnvio, afiliado: conv.affiliateLink||'' });
+    const enviar = () => fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(120000),body:JSON.stringify({chatId:STATE.groupId, text:conv.cardText, imageBase64:img.base64, imageMime:img.mimetype})});
+    let sendRes, sendTxt='';
+    try{
+      sendRes = await enviar(); sendTxt = await sendRes.text();
+      if(!sendRes.ok && /detached|closed|Session|needRestart/i.test(sendTxt)){ log('Gateway reiniciando (nada foi enviado) - tentando de novo em 20s'); await new Promise(r=>setTimeout(r,20000)); sendRes = await enviar(); sendTxt = await sendRes.text(); log('Retry envio gateway: '+sendRes.status); }
+    }catch(e){
+      entry.status = 'incerto: '+e.message+' (nao reenviado)'; saveHistory();
+      log('Envio sem resposta ('+e.message+') - a mensagem PODE ter sido entregue. NAO reenviei.');
+      return res.json({ok:false, msg:'Envio sem resposta do gateway - verifique o grupo. Nao reenviei para nao duplicar.'});
+    }
+    log('Envio gateway: '+sendRes.status+' '+sendTxt.slice(0,200));
+    if(!sendRes.ok){ entry.status = 'falha no envio (nao reenviado): '+sendTxt.slice(0,70); saveHistory(); return res.json({ok:false, msg:'Gateway falhou: '+sendTxt.slice(0,200)+' - este produto nao sera reenviado'}); }
+    entry.status = 'enviado'; saveHistory();
+    STATE.rotIdx++; STATE.lastSendAt = Date.now();
+    if(STATE.isLightning && STATE.lightningLabel && !LIGHTNING.sent.includes(STATE.lightningLabel)) LIGHTNING.sent.push(STATE.lightningLabel);
+    log('ENVIADO: '+new Date().toLocaleTimeString('pt-BR')+' - '+(conv.title||'')+' | R$ '+fmt(convPayload.priceNowNum)+' | foto: '+(sendTxt.includes('"hasMedia":true')?'sim':'NAO CONFIRMADA'));
     STATE.lastOffer = conv.title||scan.title||'';
     return res.json({ok:true, msg:'Enviado direto pelo dashboard! Veja o grupo.', title:STATE.lastOffer});
   }catch(e){ log('Erro fluxo direto: '+e.message); return res.json({ok:false, msg:'Erro: '+e.message}); }
