@@ -1,0 +1,23 @@
+{
+ "query": "Todas as ofertas",
+ "interval": "10",
+ "start_hour": "6",
+ "search_term": "cozinha",
+ "min_discount": "20",
+ "rotate": true,
+ "min_rating": "3.9",
+ "full_only": true,
+ "free_shipping": true,
+ "shopee_enabled": true,
+ "shopee_min_commission": 15.0,
+ "shein_enabled": true,
+ "cycle_idx": 1,
+ "min_commission": "8",
+ "max_price": "100",
+ "only_lightning": true,
+ "tomorrow": false,
+ "min_sales": "1000",
+ "end_hour": "23",
+ "group": "120363431982570926@g.us",
+ "group_name": "Octo Promoções"
+}
