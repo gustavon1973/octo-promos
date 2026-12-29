@@ -1,0 +1,3 @@
+banco/usuario:
+senha: 187cf12d45ec55512fc24341e73fcc8a
+token: ab4f7f41b757925ed8cccde39feea417077d37559dff21f5336eb30cda4a1ec4
