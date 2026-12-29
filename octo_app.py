@@ -2,8 +2,10 @@
 # Octo Promocoes - App Python (versao no arquivo VERSION)
 # Uma janela so: instalacao guiada + perfil do Chrome + status do Gateway/Robo + logs + QR do WhatsApp.
 # O Chrome so abre para o Mercado Livre. Use Firefox para o chat.
-import os, sys, json, re, subprocess, threading, queue, time, shutil, webbrowser, urllib.request, tkinter as tk
+import os, sys, json, subprocess, threading, queue, time, shutil, webbrowser, urllib.request, tkinter as tk
 from tkinter import ttk, messagebox, scrolledtext
+import links_form
+import loja_form
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 def read_version():
@@ -22,13 +24,9 @@ WAHA_DIR = _find_dir([os.path.join(ROOT, "waha"), ROOT], "gateway.js")
 ROBOT_JS = os.path.join(BOT_DIR, "robot-v3.js")
 GATEWAY_JS = os.path.join(WAHA_DIR, "gateway.js")
 SETTINGS_FILE = os.path.join(ROOT, "octo_app_settings.json")
-SHEIN_LINKS_FILE = os.path.join(ROOT, "links_shein.json")
-SHEIN_HISTORY_FILE = os.path.join(BOT_DIR, "shein-sent-history.json")
 API_KEY = os.environ.get("API_KEY", "octo123456")
 DEFAULT_GROUP = "120363431982570926@g.us"
 NO_WIN = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-
-CYCLE_SEQUENCE = ["ml", "ml", "ml", "shopee", "ml", "ml", "ml", "shopee", "shein"]
 
 CUSTOM_SEARCH = "Busca personalizada..."
 PANE_DASH, PANE_GW, PANE_BOT = "Dashboard / Avisos", "Gateway (WhatsApp)", "Robo (ML)"
@@ -107,66 +105,6 @@ def http_json(url, method="GET", payload=None, timeout=10, key=False):
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode("utf-8", "replace") or "{}")
 
-def load_shein_items(path=SHEIN_LINKS_FILE):
-    """Carrega links_shein.json (aceita JSON valido ou blocos brutos de texto da SHEIN)."""
-    if not os.path.isfile(path):
-        return []
-    try:
-        raw = open(path, encoding="utf-8").read().strip()
-    except Exception:
-        return []
-    if not raw:
-        return []
-    try:
-        data = json.loads(raw)
-        if isinstance(data, list):
-            return [x for x in data if isinstance(x, dict) and (x.get("link") or x.get("url"))]
-    except Exception:
-        pass
-    blocks = re.split(r"(?=✨\s*Oferta Relâmpago SHEIN)", raw)
-    items = []
-    for blk in blocks:
-        blk = blk.strip()
-        if not blk:
-            continue
-        url_m = re.search(r"https?://(?:onelink\.shein\.com|m\.shein\.com|shein\.com)/\S+", blk)
-        url = url_m.group(0) if url_m else ""
-        url = re.split(r"[✨💰🛒\s]", url)[0]
-        if "ismg_ol" in url and not re.search(r"ismg_ol=[A-Za-z0-9_-]+$", url):
-            url = ""
-        price_m = re.search(r"Preço\[R\$\s*([\d.,]+)\]", blk)
-        title_m = re.search(r"🛒\s*(.+?)(?=\s*https?://|$)", blk, re.S)
-        title = re.sub(r"\s+", " ", title_m.group(1)).strip() if title_m else "Produto SHEIN"
-        if url:
-            items.append({
-                "id": url,
-                "title": title,
-                "price": price_m.group(1) if price_m else "",
-                "link": url,
-            })
-    return items
-
-def shein_pending_count():
-    items = load_shein_items()
-    if not items:
-        return 0
-    sent_ids = set()
-    if os.path.isfile(SHEIN_HISTORY_FILE):
-        try:
-            hist = json.load(open(SHEIN_HISTORY_FILE, encoding="utf-8"))
-            cutoff = time.time() - 7 * 86400
-            for h in hist if isinstance(hist, list) else []:
-                if str(h.get("status", "")).startswith("enviado"):
-                    try:
-                        ts = time.mktime(time.strptime(str(h.get("at", ""))[:19], "%Y-%m-%dT%H:%M:%S"))
-                    except Exception:
-                        ts = time.time()
-                    if ts >= cutoff:
-                        sent_ids.add(str(h.get("id") or h.get("link") or ""))
-        except Exception:
-            pass
-    return sum(1 for it in items if str(it.get("id") or it.get("link") or "") not in sent_ids)
-
 def run_stream(cmd, cwd, log, env_extra=None):
     """Roda um comando mostrando a saida linha a linha. Retorna o codigo de saida."""
     env = dict(os.environ); env.update(env_extra or {})
@@ -214,7 +152,7 @@ def _winget_install(pkg_id, label, log):
         return False
     log(f"Instalando {label} com o winget. Se o Windows pedir permissao (UAC), clique em SIM.")
     run_stream(["winget", "install", "-e", "--id", pkg_id, "--accept-source-agreements", "--accept-package-agreements"], ROOT, log)
-    refresh_path()
+    refresh_path()   # o winget retorna codigo != 0 se ja estava instalado; quem decide e a re-verificacao
     return True
 
 def inst_node(log):
@@ -488,7 +426,7 @@ class ProcRunner:
         if proc and proc.poll() is None:
             self.append(f"--- Parando {self.name} ---")
             try:
-                if os.name == "nt":
+                if os.name == "nt":   # derruba o processo e os filhos (Chrome do gateway / do robo)
                     subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, creationflags=NO_WIN)
                 else:
                     proc.terminate(); time.sleep(1)
@@ -505,7 +443,7 @@ class App(tk.Tk):
     def __init__(self):
         super().__init__()
         self.title(f"Octo Promocoes - App v{APP_VERSION}")
-        self.geometry("1220x840"); self.minsize(1000, 700)
+        self.geometry("1200x820"); self.minsize(1000, 700)
         st = ttk.Style(self)
         st.configure("Big.TButton", font=("Segoe UI", 11, "bold"), padding=8)
         self.queues = queue.Queue()
@@ -518,14 +456,14 @@ class App(tk.Tk):
         self.search_var = tk.StringVar(value=s.get("search_term", ""))
         self.disc_var = tk.StringVar(value=str(s.get("min_discount", "25")))
         self.rotate_var = tk.BooleanVar(value=bool(s.get("rotate", True)))
+        self.shopee_var = tk.BooleanVar(value=bool(s.get("shopee_on", False)))
+        self.shein_var = tk.BooleanVar(value=bool(s.get("shein_on", False)))
+        self.shopee_comm_var = tk.StringVar(value=str(s.get("shopee_comm", "12")))
+        self.shopee_busca_var = tk.BooleanVar(value=bool(s.get("shopee_busca", False)))
         self.light_var = tk.BooleanVar(value=bool(s.get("only_lightning", False)))
         self.tomorrow_var = tk.BooleanVar(value=bool(s.get("tomorrow", False)))
         self.full_var = tk.BooleanVar(value=bool(s.get("full_only", True)))
         self.free_var = tk.BooleanVar(value=bool(s.get("free_shipping", True)))
-        self.shopee_var = tk.BooleanVar(value=bool(s.get("shopee_enabled", False)))
-        self.shopee_comm_var = tk.StringVar(value=str(s.get("shopee_min_commission", "15")))
-        self.shein_var = tk.BooleanVar(value=bool(s.get("shein_enabled", True)))
-        self.cycle_idx = int(s.get("cycle_idx", 0)) % len(CYCLE_SEQUENCE)
         self.comm_var = tk.StringVar(value=str(s.get("min_commission", "12")))
         self.maxp_var = tk.StringVar(value=str(s.get("max_price", "500")))
         self.rating_var = tk.StringVar(value=str(s.get("min_rating", "4.7")))
@@ -545,74 +483,40 @@ class App(tk.Tk):
         if self.check_files():
             self.after(600, self.startup_check)
         self.after(300, self.check_updates)
-        self.after(UPDATE_EVERY_MS, self.periodic_update_check)
-
-    # ---------- ciclo 3x ML -> 1x Shopee -> 3x ML -> 1x Shopee -> 1x SHEIN ----------
-    def resolve_next_platform(self):
-        shopee_ok = bool(self.shopee_var.get())
-        shein_ok = bool(self.shein_var.get()) and shein_pending_count() > 0
-
-        for offset in range(len(CYCLE_SEQUENCE)):
-            idx = (self.cycle_idx + offset) % len(CYCLE_SEQUENCE)
-            slot = CYCLE_SEQUENCE[idx]
-            if slot == "ml":
-                return "ml", idx, False
-            if slot == "shopee":
-                if shopee_ok:
-                    return "shopee", idx, False
-                return "ml", idx, True
-            if slot == "shein":
-                if shein_ok:
-                    return "shein", idx, False
-                if shopee_ok:
-                    return "shopee", idx, True
-                return "ml", idx, True
-        return "ml", self.cycle_idx, True
-
-    def advance_cycle(self, used_idx):
-        self.cycle_idx = (used_idx + 1) % len(CYCLE_SEQUENCE)
-        self.save_settings()
+        self.after(2000, self.auto_start)
+        self.after(UPDATE_EVERY_MS, self.periodic_update_check)   # alem da abertura: de novo a cada 12h (2x por dia)
 
     # ---------- atualizacao automatica (GitHub) ----------
+    def auto_start(self, tentativa=0):
+        # ao abrir o app, faz o INICIAR sozinho assim que o perfil salvo estiver pronto
+        if self.running: return
+        ocupado = getattr(self, "_updating", False) or getattr(self, "_asking", False)
+        if not ocupado and self.selected_profile.get() and str(self.btn_start["state"]) != "disabled":
+            self.log(PANE_DASH, "Iniciando o robo automaticamente..."); self.start_all()
+        elif tentativa < 60:
+            self.after(1000, lambda: self.auto_start(tentativa + 1))
+
     def periodic_update_check(self):
         self.check_updates()
         self.after(UPDATE_EVERY_MS, self.periodic_update_check)
 
     def check_updates(self, manual=False):
-        if getattr(self, "_updating", False):
-            return
-
+        if getattr(self, "_updating", False): return
         def work():
             try:
                 import updater
                 info = updater.check()
             except Exception as e:
                 msg = f"Atualizacao: nao consegui verificar ({e})"
-                self.ui(
-                    lambda msg=msg: (
-                        self.log(PANE_DASH, msg),
-                        manual and messagebox.showwarning(
-                            "Atualizacao",
-                            msg + "\n\nConfira a internet e tente de novo.",
-                        ),
-                    )
-                )
+                self.ui(lambda: (self.log(PANE_DASH, msg), manual and messagebox.showwarning("Atualizacao", msg + "\n\nConfira a internet e tente de novo.")))
                 return
-            if isinstance(info, dict) and info.get("files"):
-                self.ui(lambda info=info: self.ask_update(info, manual))
-            elif manual:
-                self.ui(
-                    lambda: messagebox.showinfo(
-                        "Atualizacao",
-                        f"Voce ja esta na versao mais recente (v{APP_VERSION}).",
-                    )
-                )
-
+            if info["files"]: self.ui(lambda: self.ask_update(info, manual))
+            elif manual: self.ui(lambda: messagebox.showinfo("Atualizacao", f"Voce ja esta na versao mais recente (v{APP_VERSION})."))
         threading.Thread(target=work, daemon=True).start()
 
     def ask_update(self, info, manual=True):
         if getattr(self, "_updating", False) or getattr(self, "_asking", False): return
-        if not manual and info["sha"] == getattr(self, "_declined", None): return
+        if not manual and info["sha"] == getattr(self, "_declined", None): return   # ja recusou esta versao: nao insiste
         nomes = "\n".join("- " + p for p, _ in info["files"][:10]) + ("\n..." if len(info["files"]) > 10 else "")
         nova = f"v{info['version']}" if info.get("version") else "nova"
         extra = "\n\nO envio automatico sera interrompido e voce precisara clicar em INICIAR de novo." if self.running else ""
@@ -641,7 +545,7 @@ class App(tk.Tk):
         messagebox.showinfo("Atualizado", "Atualizacao concluida! O app vai fechar e abrir de novo sozinho.")
         script = os.path.abspath(__file__)
         code = "import time,subprocess,sys;time.sleep(2);subprocess.Popen([sys.executable,sys.argv[1]],cwd=sys.argv[2])"
-        flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0
+        flags = (0x00000008 | 0x00000200) if os.name == "nt" else 0   # destacado: sobrevive ao fechamento do app
         subprocess.Popen([sys.executable, "-c", code, script, ROOT], creationflags=flags, close_fds=True)
         self.on_close()
 
@@ -650,33 +554,11 @@ class App(tk.Tk):
         try:
             with open(SETTINGS_FILE, encoding="utf-8") as f: return json.load(f)
         except Exception: return {}
-
     def save_settings(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({
-                    "query": self.query_var.get(),
-                    "interval": self.interval_var.get(),
-                    "start_hour": self.start_var.get(),
-                    "search_term": self.search_var.get(),
-                    "min_discount": self.disc_var.get(),
-                    "rotate": self.rotate_var.get(),
-                    "min_rating": self.rating_var.get(),
-                    "full_only": self.full_var.get(),
-                    "free_shipping": self.free_var.get(),
-                    "shopee_enabled": self.shopee_var.get(),
-                    "shopee_min_commission": self.safe_shopee_commission(),
-                    "shein_enabled": self.shein_var.get(),
-                    "cycle_idx": self.cycle_idx,
-                    "min_commission": self.comm_var.get(),
-                    "max_price": self.maxp_var.get(),
-                    "only_lightning": self.light_var.get(),
-                    "tomorrow": self.tomorrow_var.get(),
-                    "min_sales": self.sales_var.get(),
-                    "end_hour": self.end_var.get(),
-                    "group": self.group_var.get().strip(),
-                    "group_name": self.group_name_var.get(),
-                }, f, ensure_ascii=False, indent=1)
+                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "rotate": self.rotate_var.get(), "min_rating": self.rating_var.get(), "full_only": self.full_var.get(), "free_shipping": self.free_var.get(), "min_commission": self.comm_var.get(), "max_price": self.maxp_var.get(), "only_lightning": self.light_var.get(), "shopee_on": self.shopee_var.get(), "shein_on": self.shein_var.get(), "shopee_comm": self.shopee_comm_var.get(), "shopee_busca": self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "min_sales": self.sales_var.get(), "end_hour": self.end_var.get(),
+                           "group": self.group_var.get().strip(), "group_name": self.group_name_var.get()}, f, ensure_ascii=False, indent=1)
         except Exception as e:
             self.log(PANE_DASH, f"Aviso: nao consegui salvar as configuracoes ({e})")
 
@@ -691,47 +573,29 @@ class App(tk.Tk):
         self.main = ttk.Frame(self); self.main.pack(fill="both", expand=True)
         self.left = ttk.Frame(self.main); self.left.pack(side="left", fill="both", expand=True)
 
-        # Linha do topo: Perfil | Mercado Livre | Shopee & SHEIN
-        topo = ttk.Frame(self.left); topo.pack(fill="x", padx=10, pady=4)
-        topo.columnconfigure(2, weight=1)
-        pf = ttk.LabelFrame(topo, text="1 - Selecione o Perfil do Chrome", padding=8); pf.grid(row=0, column=0, sticky="nsew")
-        ml = ttk.LabelFrame(topo, text="Mercado Livre", padding=8); ml.grid(row=0, column=1, sticky="nsew", padx=8)
-        sh = ttk.LabelFrame(topo, text="Shopee & SHEIN (Ciclo 3 ML / 1 SHP / 3 ML / 1 SHP / 1 SHEIN)", padding=8); sh.grid(row=0, column=2, sticky="nsew")
-
-        def encaixar(ev):
-            cabe = ev.width >= sum(w.winfo_reqwidth() for w in (pf, ml, sh)) + 16
-            if cabe: sh.grid_configure(row=0, column=2, columnspan=1, padx=0, pady=0)
-            else: sh.grid_configure(row=1, column=0, columnspan=3, padx=0, pady=(6, 0))
-        topo.bind("<Configure>", encaixar)
-
-        self.profile_box = tk.Listbox(pf, height=4, width=30, exportselection=False); self.profile_box.pack(fill="x")
+        cf = ttk.LabelFrame(self.left, text="", padding=10); cf.pack(fill="x", padx=10, pady=4)
+        
+        cols = ttk.Frame(cf); cols.grid(row=1, column=0, sticky="we", pady=(6, 0))
+        gf = ttk.LabelFrame(cols, text="Configuracoes e acoes", padding=8); gf.grid(row=0, column=0, sticky="nsew")   # geral
+        pf = ttk.LabelFrame(cols, text="Perfil do Chrome", padding=8); pf.grid(row=0, column=2, sticky="nsew", padx=(8, 0))
+        self.profile_box = tk.Listbox(pf, height=4, width=22, exportselection=False); self.profile_box.pack(fill="x")
         self.profile_box.bind("<<ListboxSelect>>", self.on_profile_select)
-        self.profile_label = ttk.Label(pf, text="", wraplength=200, font=("Segoe UI", 9, "bold")); self.profile_label.pack(anchor="w", pady=(2, 4))
-        self.btn_refresh = ttk.Button(pf, text="Atualizar perfis", command=self.load_profiles); self.btn_refresh.pack(fill="x", pady=1)
-        ttk.Button(pf, text="Fechar o Chrome (liberar perfil)", command=self.kill_chrome).pack(fill="x", pady=1)
+        self.btn_refresh = ttk.Button(pf, text="Atualizar perfis", command=self.load_profiles); self.btn_refresh.pack(fill="x", pady=(4, 1))
+        ttk.Button(pf, text="Fechar o Chrome", command=self.kill_chrome).pack(fill="x", pady=1)
         self.btn_chrome = ttk.Button(pf, text="Testar Chrome - Abrir ML", command=self.test_chrome); self.btn_chrome.pack(fill="x", pady=1)
+        self.profile_label = ttk.Label(pf, text="", wraplength=200, font=("Segoe UI", 9, "bold")); self.profile_label.pack(anchor="w", pady=(4, 0))
+        ml = ttk.LabelFrame(cols, text="Mercado Livre", padding=8); ml.grid(row=0, column=4, sticky="nsew", padx=(8, 0))
+        sh = ttk.LabelFrame(cols, text="Shopee", padding=8); sh.grid(row=0, column=6, sticky="nsew", padx=(8, 0))
+        she = ttk.LabelFrame(cols, text="Shein", padding=8); she.grid(row=0, column=8, sticky="nsew", padx=(8, 0))
+        for quadro, loja, var in ((sh, "Shopee", self.shopee_var), (she, "Shein", self.shein_var)):
+            ttk.Checkbutton(quadro, text="Enviar meus links", variable=var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w")
+            ttk.Button(quadro, text="Cadastrar links", command=lambda l=loja: links_form.abrir(self, l, BOT_DIR)).pack(anchor="w", pady=4)
 
-        ttk.Checkbutton(sh, text="Ativar Shopee no ciclo", variable=self.shopee_var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w")
-        sc_row = ttk.Frame(sh); sc_row.pack(anchor="w", pady=(4, 4))
-        ttk.Label(sc_row, text="Comissao min. Shopee (%):").pack(side="left", padx=(0, 4))
-        sp_sh = ttk.Spinbox(
-            sc_row, from_=0, to=100, increment=1, width=5,
-            textvariable=self.shopee_comm_var,
-            command=lambda: self.on_filters_change(force=True),
-        )
-        sp_sh.pack(side="left")
-        for ev in ("<Return>", "<FocusOut>"):
-            sp_sh.bind(ev, lambda e: self.on_filters_change(force=True))
+        ttk.Label(sh, text="Comissao min. (%)").pack(anchor="w", pady=(6, 0))
+        sm = ttk.Combobox(sh, textvariable=self.shopee_comm_var, values=["0","5","10","12","15","20","30","50"], state="readonly", width=5); sm.pack(anchor="w")
+        sm.bind("<<ComboboxSelected>>", lambda e: self.on_filters_change(force=True))
 
-        ttk.Checkbutton(sh, text="Ativar SHEIN (links_shein.json)", variable=self.shein_var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w")
-        self.shein_status_lbl = ttk.Label(sh, text="", foreground="#2563eb", wraplength=240)
-        self.shein_status_lbl.pack(anchor="w", pady=(4, 0))
-        ttk.Button(sh, text="Recarregar links_shein.json", command=self.refresh_shein_status).pack(anchor="w", pady=(4, 0))
-        ttk.Label(sh, text="Sem itens na SHEIN -> cai p/ Shopee/ML.\nSem itens na Shopee -> cai p/ ML.", foreground="#6b7280").pack(anchor="w", pady=(4, 0))
-        self.refresh_shein_status()
-
-        cf = ttk.LabelFrame(self.left, text="2 - Configuracao e acoes", padding=10); cf.pack(fill="x", padx=10, pady=4)
-        gf = ttk.Frame(cf); gf.grid(row=0, column=0, sticky="w")
+        ttk.Checkbutton(sh, text="Buscar o termo", variable=self.shopee_busca_var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w", pady=(6, 0))
 
         def linha(pai, n):
             fr = ttk.Frame(pai); fr.grid(row=n, column=0, sticky="w", pady=2); return fr
@@ -741,22 +605,26 @@ class App(tk.Tk):
         def ao_sair(w, fn, *extra):
             for ev in ("<Return>", "<FocusOut>") + extra: w.bind(ev, fn)
 
+        # ---- geral ----
         r = linha(gf, 0); rot(r, "Grupo (ID):")
-        ttk.Entry(r, textvariable=self.group_var, width=30).pack(side="left")
-        self.btn_groups = ttk.Button(r, text="Listar / escolher grupo", command=self.open_group_picker); self.btn_groups.pack(side="left", padx=6)
-        ttk.Label(r, textvariable=self.group_name_var, font=("Segoe UI", 10, "bold"), foreground="#16a34a").pack(side="left")
-        r = linha(gf, 1); rot(r, "Intervalo (min):")
-        ie = ttk.Entry(r, textvariable=self.interval_var, width=6); ie.pack(side="left", padx=(0, 14)); ao_sair(ie, self.on_interval_change)
-        rot(r, "Funciona das")
-        for var, depois in ((self.start_var, "h  ate"), (self.end_var, "h")):
+        ttk.Entry(r, textvariable=self.group_var, width=22).pack(side="left")
+        r = linha(gf, 1)
+        self.btn_groups = ttk.Button(r, text="Listar / escolher grupo", command=self.open_group_picker); self.btn_groups.pack(side="left")
+        ttk.Label(linha(gf, 2), textvariable=self.group_name_var, font=("Segoe UI", 10, "bold"), foreground="#16a34a", wraplength=220).pack(side="left")
+        r = linha(gf, 3); rot(r, "Intervalo (min):")
+        ie = ttk.Entry(r, textvariable=self.interval_var, width=6); ie.pack(side="left"); ao_sair(ie, self.on_interval_change)
+        r = linha(gf, 4); rot(r, "Funciona das")
+        for var, depois in ((self.start_var, "h ate"), (self.end_var, "h")):
             sp = ttk.Spinbox(r, from_=0, to=23, width=3, wrap=True, format="%02.0f", textvariable=var, command=self.on_hours_change)
             sp.pack(side="left", padx=(0, 4)); ao_sair(sp, self.on_hours_change); rot(r, depois)
+        ttk.Button(linha(gf, 5), text="Configurar loja", command=lambda: loja_form.abrir(self, BOT_DIR)).pack(side="left")
 
+        # ---- Mercado Livre ----
         r = linha(ml, 0); rot(r, "Nicho:")
         nichos = ["Todas as ofertas", CUSTOM_SEARCH] + ['Artes Marciais e Boxe', 'Basquete', 'Camping, Caça e Pesca', 'Ciclismo', 'Equitação', 'Esqui e Snowboard', 'Fitness e Musculação', 'Futebol', 'Golfe', 'Handebol', 'Jogos de Salão', 'Mergulho', 'Monitores Esportivos', 'Natação', 'Paintball', 'Patinetes e Scooters', 'Patín e Skateboard', 'Pilates e Yoga', 'Rapel, Montanhismo e Escalada', 'Rugby', 'Suplementos e Shakers', 'Tiro Esportivo', 'Tênis', 'Tênis, Paddle e Squash', 'Vôlei']
         if self.query_var.get() not in nichos: self.query_var.set(nichos[0])
-        cb = ttk.Combobox(r, textvariable=self.query_var, values=nichos, state="readonly", width=26, height=15); cb.pack(side="left")
-        self.search_entry = ttk.Entry(r, textvariable=self.search_var, width=20); ao_sair(self.search_entry, self.on_filters_change)
+        cb = ttk.Combobox(r, textvariable=self.query_var, values=nichos, state="readonly", width=19, height=15); cb.pack(side="left")
+        self.search_entry = ttk.Entry(r, textvariable=self.search_var, width=13); ao_sair(self.search_entry, self.on_filters_change)
         def on_nicho(e=None):
             if self.query_var.get() == CUSTOM_SEARCH: self.search_entry.pack(side="left", padx=(6, 0)); self.search_entry.focus_set()
             else: self.search_entry.pack_forget()
@@ -768,7 +636,7 @@ class App(tk.Tk):
         sd.pack(side="left", padx=(0, 10)); sd.bind("<<ComboboxSelected>>", self.on_filters_change)
         rot(r, "Comissao min. (%)")
         sc = ttk.Spinbox(r, from_=0, to=50, width=4, textvariable=self.comm_var, command=self.on_filters_change); sc.pack(side="left"); ao_sair(sc, self.on_filters_change)
-        r = linha(ml, 2); rot(r, "Preco max. (R$, 0 = sem limite)")
+        r = linha(ml, 2); rot(r, "Preco max. (R$, 0 = livre)")
         sp = ttk.Entry(r, textvariable=self.maxp_var, width=7); sp.pack(side="left"); ao_sair(sp, self.on_filters_change)
         r = linha(ml, 3); rot(r, "Nota min.")
         sr = ttk.Spinbox(r, from_=0, to=5, increment=0.1, width=4, format="%.1f", textvariable=self.rating_var, command=self.on_filters_change); sr.pack(side="left", padx=(0, 10))
@@ -776,17 +644,18 @@ class App(tk.Tk):
         ss = ttk.Combobox(r, textvariable=self.sales_var, values=["0", "100", "500", "1000", "5000", "10000"], width=6); ss.pack(side="left")
         ao_sair(sr, self.on_filters_change); ao_sair(ss, self.on_filters_change, "<<ComboboxSelected>>")
         r = linha(ml, 4); marca(r, "FULL", self.full_var); marca(r, "Frete gratis", self.free_var); marca(r, "Chegara amanha", self.tomorrow_var)
-        r = linha(ml, 5); marca(r, "So relampago", self.light_var); marca(r, "Intercalar oferta / kit / relampago", self.rotate_var)
+        r = linha(ml, 5); marca(r, "So relampago", self.light_var); marca(r, "Intercalar oferta/kit/relampago", self.rotate_var)
 
-        af = ttk.Frame(cf); af.grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 2))
+        af = ttk.Frame(cf); af.grid(row=3, column=0, sticky="w", pady=(8, 2))
         self.btn_start = ttk.Button(af, text="INICIAR", style="Big.TButton", command=self.start_all); self.btn_start.pack(side="left", padx=(0, 8))
-        self.btn_stop = ttk.Button(af, text="PARAR TUDO", style="Big.TButton", command=self.stop_all)
-        self.btn_run = ttk.Button(af, text="Executar Agora (1 oferta)", style="Big.TButton", command=self.run_now); self.btn_run.pack(side="left", padx=(0, 8))
+        self.btn_stop = ttk.Button(af, text="PARAR TUDO", style="Big.TButton", command=self.stop_all)   # so aparece depois de INICIAR
+        self.btn_run = ttk.Button(af, text="Executar Agora", style="Big.TButton", command=self.run_now); self.btn_run.pack(side="left", padx=(0, 8))
         self.hint = ttk.Label(cf, text="", wraplength=700, font=("Segoe UI", 10)); self.hint.grid(row=4, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
         self.countdown = ttk.Label(cf, text="", font=("Segoe UI", 16, "bold"), foreground="#16a34a")
         self.countdown.grid(row=5, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
+        # Cards de status (so aparecem depois de INICIAR)
         self.cards_frame = ttk.Frame(self.left); self.cards = {}
         for i, (key, title) in enumerate((("gw", "Gateway WhatsApp"), ("bot", "Robo Mercado Livre"))):
             f = tk.Frame(self.cards_frame, bg=C_WAIT[0], padx=14, pady=8, highlightthickness=1, highlightbackground="#9ca3af")
@@ -796,6 +665,7 @@ class App(tk.Tk):
             t.pack(fill="x"); s.pack(fill="x")
             self.cards[key] = (f, t, s)
 
+        # Corpo: abas de log (esquerda) + painel do QR (direita, vertical, so quando precisa)
         self.body = ttk.Frame(self.left); self.body.pack(fill="both", expand=True, padx=10, pady=6)
         self.notebook = ttk.Notebook(self.body); self.notebook.pack(fill="both", expand=True)
         self.texts = {}
@@ -825,13 +695,6 @@ class App(tk.Tk):
         self.qr_canvas = tk.Canvas(self.qr_panel, width=380, height=380, bg="white", highlightthickness=1, highlightbackground="#9ca3af"); self.qr_canvas.pack()
         ttk.Label(self.qr_panel, text="O QR se renova sozinho. Esta janela some quando conectar.", foreground="#6b7280", wraplength=400).pack(anchor="w", pady=(8, 0))
 
-    def refresh_shein_status(self):
-        items = load_shein_items()
-        pend = shein_pending_count()
-        plat, idx, fallback = self.resolve_next_platform()
-        fb_txt = " (fallback)" if fallback else ""
-        self.shein_status_lbl.config(text=f"SHEIN: {pend}/{len(items)} pendentes | Próx: {plat.upper()}{fb_txt} [{idx+1}/9]")
-
     # ---------- estado da interface ----------
     def set_card(self, key, state, text):
         bg, fg = {"wait": C_WAIT, "prog": C_PROG, "ok": C_OK, "err": C_ERR}[state]
@@ -844,7 +707,6 @@ class App(tk.Tk):
         self.btn_run.config(state="normal" if (self.running and self.gw_ready and self.robot_ready and not self.run_busy and not getattr(self, "cycle", False)) else "disabled")
         self.btn_chrome.config(state="normal" if (self.running and self.robot_ready) else "disabled")
         self.btn_groups.config(state="normal" if (self.running and self.gw_ready) else "disabled")
-        self.refresh_shein_status()
         if not self.running:
             if not self.profiles: msg = "Nenhum perfil do Chrome encontrado. Abra o Chrome ao menos uma vez (ou use 'Instalar / verificar requisitos') e clique em 'Atualizar perfis'."
             elif not has_prof: msg = "Selecione um perfil na lista acima para liberar o botao INICIAR."
@@ -869,7 +731,7 @@ class App(tk.Tk):
         c.create_rectangle(0, 0, total, total, fill="white", outline="white")
         for r, row in enumerate(rows):
             col = 0
-            while col < n:
+            while col < n:      # junta quadrados pretos vizinhos numa linha so (desenha bem menos itens)
                 if row[col] == "1":
                     end = col
                     while end + 1 < n and row[end + 1] == "1": end += 1
@@ -879,6 +741,7 @@ class App(tk.Tk):
 
     def log(self, pane, msg): self.queues.put((pane, msg))
 
+    # ---------- aba "Enviados": le o sent-history.json (continua la depois de fechar o app) ----------
     def refresh_history(self):
         try:
             path = os.path.join(BOT_DIR, "sent-history.json")
@@ -889,7 +752,7 @@ class App(tk.Tk):
                 if sig:
                     with open(path, encoding="utf-8") as f: data = json.load(f)
                 self.hist_tree.delete(*self.hist_tree.get_children()); self.hist_links = {}
-                from datetime import datetime
+                from datetime import datetime, timezone
                 ok = 0; skip = 0
                 for h in sorted(data, key=lambda x: x.get("at", ""), reverse=True)[:300]:
                     try: when = datetime.fromisoformat(h["at"].replace("Z", "+00:00")).astimezone().strftime("%d/%m %H:%M")
@@ -930,6 +793,7 @@ class App(tk.Tk):
             pass
         self.after(150, self.drain)
 
+    # ---------- reacao as linhas dos processos ----------
     def on_qr(self, data):
         rows = data.strip().split("|")
         if not rows or any(len(r) != len(rows) or set(r) - {"0", "1"} for r in rows):
@@ -941,10 +805,12 @@ class App(tk.Tk):
         self.refresh_ui()
 
     def on_gateway_line(self, line):
-        if not self.running or line.startswith("Mensagem de"): return
+        if not self.running or line.startswith("Mensagem de"): return   # mensagens do chat nunca mudam o status
         low = line.lower()
         if "autenticado" in low:
-            self.show_qr_panel(False); self.set_card("gw", "prog", "Autenticado - carregando o WhatsApp..."); self.refresh_ui()
+            self.show_qr_panel(False)
+            self.set_card("gw", "prog", "Autenticado - carregando o WhatsApp...")
+            self.refresh_ui()
         elif "gateway pronto" in low and "working" in low:
             self.set_gw_ready()
         elif "falha auth" in low:
@@ -986,7 +852,7 @@ class App(tk.Tk):
     def proc_died(self, key, name):
         if key == "gw": self.gw_ready = False
         else: self.robot_ready = False
-        if self.cards[key][2].cget("bg") == C_ERR[0]: self.refresh_ui(); return
+        if self.cards[key][2].cget("bg") == C_ERR[0]: self.refresh_ui(); return   # ja mostrou o erro especifico
         self.set_card(key, "err", f"{name} parou inesperadamente - veja a aba de log")
         self.log(PANE_DASH, f"ERRO: {name} parou. Veja a aba '{PANE_GW if key == 'gw' else PANE_BOT}' para o motivo.")
         self.refresh_ui()
@@ -1010,54 +876,11 @@ class App(tk.Tk):
         self.refresh_ui()
         self.push_robot_config()
 
-    def safe_shopee_commission(self):
-        try:
-            v = float(str(self.shopee_comm_var.get()).replace(",", ".").strip())
-            return min(100.0, max(0.0, v))
-        except Exception:
-            return 15.0
-
-    def build_payload(self, override_platform=None):
-        plat, idx, fallback = self.resolve_next_platform()
-        if override_platform:
-            plat = override_platform
-        return {
-            "query": self.get_query(),
-            "searchTerm": self.get_search(),
-            "minDiscount": self.safe_discount(),
-            "rotate": self.rotate_var.get(),
-            "minRating": self.safe_rating(),
-            "minSales": self.safe_sales(),
-            "fullOnly": self.full_var.get(),
-            "freeShipping": self.free_var.get(),
-            "shopeeEnabled": bool(self.shopee_var.get() or plat == "shopee"),
-            "shopeeMinCommission": self.safe_shopee_commission(),
-            "sheinEnabled": bool(self.shein_var.get() and plat == "shein"),
-            "cycleIndex": idx,
-            "cycleFallback": fallback,
-            "targetPlatform": plat,
-            "minCommission": self.safe_commission(),
-            "maxPrice": self.safe_maxprice(),
-            "onlyLightning": self.light_var.get(),
-            "tomorrow": self.tomorrow_var.get(),
-            "intervalMin": self.safe_interval(),
-            "startHour": self.safe_hours()[0],
-            "endHour": self.safe_hours()[1],
-            "groupId": self.group_var.get().strip(),
-        }, idx, plat
-
     def push_robot_config(self):
-        payload, _, _ = self.build_payload()
-        self.sent_filters = (
-            payload["query"], payload["searchTerm"], payload["minDiscount"], payload["rotate"],
-            payload["minRating"], payload["minSales"], payload["fullOnly"], payload["freeShipping"],
-            payload["shopeeEnabled"], payload["shopeeMinCommission"], payload["sheinEnabled"],
-            payload["minCommission"], payload["maxPrice"], payload["onlyLightning"], payload["tomorrow"]
-        )
-        self.sent_interval = payload["intervalMin"]
-        self.sent_hours = (payload["startHour"], payload["endHour"])
+        # variaveis do Tk so podem ser lidas na thread principal; a rede roda numa thread a parte
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "maxPrice": self.safe_maxprice(), "onlyLightning": self.light_var.get(), "shopeeOn": self.shopee_var.get(), "sheinOn": self.shein_var.get(), "shopeeMinComm": self.shopee_comm_var.get(), "shopeeBusca": bool(self.get_search()) and self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"], payload["rotate"], payload["minRating"], payload["minSales"], payload["fullOnly"], payload["freeShipping"], payload["minCommission"], payload["maxPrice"], payload["onlyLightning"], payload["tomorrow"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
         threading.Thread(target=self._push_robot_config, args=(payload,), daemon=True).start()
-
     def _push_robot_config(self, payload):
         try:
             http_json("http://127.0.0.1:3001/api/config", "POST", payload)
@@ -1109,21 +932,16 @@ class App(tk.Tk):
         except Exception: return 1000
 
     def on_filters_change(self, ev=None, force=False):
-        cur = (
-            self.get_query(), self.get_search(), self.safe_discount(), self.rotate_var.get(),
-            self.safe_rating(), self.safe_sales(), self.full_var.get(), self.free_var.get(),
-            self.shopee_var.get(), self.safe_shopee_commission(), self.shein_var.get(),
-            self.safe_commission(), self.safe_maxprice(), self.light_var.get(), self.tomorrow_var.get()
-        )
+        cur = (self.get_query(), self.get_search(), self.safe_discount(), self.rotate_var.get(), self.safe_rating(), self.safe_sales(), self.full_var.get(), self.free_var.get(), self.safe_commission(), self.safe_maxprice(), self.light_var.get(), self.tomorrow_var.get())
         changed = cur != getattr(self, "sent_filters", None)
         self.save_settings()
-        self.refresh_shein_status()
         if (changed or force) and self.running and self.robot_ready: self.push_robot_config()
 
     def safe_interval(self):
         try: return max(1, int(self.interval_var.get() or 30))
         except ValueError: return 30
 
+    # ---------- perfis ----------
     def load_profiles(self):
         profs = list_profiles(); self.profiles = profs
         self.profile_box.config(state="normal"); self.profile_box.delete(0, "end")
@@ -1162,6 +980,7 @@ class App(tk.Tk):
             except Exception as e:
                 self.log(PANE_DASH, f"Erro ao fechar Chrome: {e}")
 
+    # ---------- instalacao guiada ----------
     def startup_check(self):
         miss = quick_missing()
         if miss:
@@ -1177,6 +996,7 @@ class App(tk.Tk):
             self.setup_win.lift(); return
         self.setup_win = SetupWizard(self, on_done=lambda missing: self.log(PANE_DASH, "Instalacao: " + ("tudo OK" if not missing else "falta " + ", ".join(missing))))
 
+    # ---------- iniciar / parar ----------
     def env_for_robot(self):
         env = {}
         if self.selected_profile.get(): env["CHROME_PROFILE"] = self.selected_profile.get()
@@ -1194,9 +1014,9 @@ class App(tk.Tk):
             self.open_setup(); return
         self.save_settings()
         self.running = True; self.gw_ready = False; self.robot_ready = False; self.run_busy = False; self.cycle = False; self.run_id += 1
-        self.log(PANE_DASH, f"Iniciando com o perfil: {self.selected_profile.get()} | Ciclo: 3x ML -> 1x Shopee -> 3x ML -> 1x Shopee -> 1x SHEIN")
+        self.log(PANE_DASH, f"Iniciando com o perfil: {self.selected_profile.get()} | Funciona das {self.safe_hours()[0]:02d}h as {self.safe_hours()[1]:02d}h")
         self.profile_box.config(state="disabled"); self.btn_refresh.config(state="disabled")
-        self.btn_stop.pack(side="left", padx=(0, 8), after=self.btn_start)
+        self.btn_stop.pack(side="left", padx=(0, 8), before=self.btn_run)
         self.cards_frame.pack(fill="x", padx=10, pady=(2, 4), before=self.body)
         self.set_card("gw", "wait", "Iniciando o Gateway... (se for a 1a vez, aparece um QR code para escanear)")
         self.set_card("bot", "wait", "Iniciando o Robo...")
@@ -1210,6 +1030,7 @@ class App(tk.Tk):
         threading.Thread(target=self.poll_status, args=(self.run_id,), daemon=True).start()
 
     def poll_status(self, run_id):
+        """Rede de seguranca: se a linha de log passar batida, o status HTTP confirma que esta pronto."""
         t0 = time.time(); warned = False
         while self.running and self.run_id == run_id:
             if not self.gw_ready:
@@ -1244,6 +1065,7 @@ class App(tk.Tk):
         finally:
             self.destroy()
 
+    # ---------- grupos ----------
     def fetch_groups(self, callback):
         def work():
             err = "sem resposta"
@@ -1284,44 +1106,32 @@ class App(tk.Tk):
         self.log(PANE_DASH, f"Grupo escolhido: {name}  ->  {gid}")
         if self.robot_ready: self.push_robot_config()
 
+    # ---------- acoes ----------
     def run_now(self):
         if not (self.running and self.gw_ready and self.robot_ready) or self.run_busy or getattr(self, "cycle", False): return
         if self.query_var.get() == CUSTOM_SEARCH and not self.search_var.get().strip():
             messagebox.showwarning("Busca personalizada", "Digite o que voce quer buscar (ao lado do Nicho) ou escolha outro nicho."); return
-        payload, idx, plat = self.build_payload()
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "maxPrice": self.safe_maxprice(), "onlyLightning": self.light_var.get(), "shopeeOn": self.shopee_var.get(), "sheinOn": self.shein_var.get(), "shopeeMinComm": self.shopee_comm_var.get(), "shopeeBusca": bool(self.get_search()) and self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.save_settings(); self.sent_interval = payload["intervalMin"]
         self.run_busy = True; self.refresh_ui()
-        self.log(PANE_DASH, f"Executar Agora: [{plat.upper()}] passo {idx+1}/9 (pode levar 1-2 min)...")
-        threading.Thread(target=self._run_now_thread, args=(payload, idx, plat), daemon=True).start()
+        self.log(PANE_DASH, "Executar Agora: iniciado (pode levar 1-2 min)...")
+        threading.Thread(target=self._run_now_thread, args=(payload,), daemon=True).start()
         self.run_t0 = time.time(); self.tick_countdown(self.run_id)
-
     def tick_countdown(self, run_id):
         if not (self.run_busy and self.running and self.run_id == run_id): return
         left = int(getattr(self, "run_estimate", 90) - (time.time() - self.run_t0))
         self.countdown.config(text=f"Enviando em ~{left // 60:02d}:{left % 60:02d}" if left > 0 else "Finalizando o envio...")
         self.after(1000, lambda: self.tick_countdown(run_id))
-
-    def _run_now_thread(self, payload, idx, plat):
+    def _run_now_thread(self, payload):
         try:
             res = http_json("http://127.0.0.1:3001/api/run-n8n", "POST", payload, timeout=300)
             if res.get("ok"):
-                self.ui(lambda r=self.run_id, i=idx: (self.advance_cycle(i), self.start_cycle(r)))
                 self.run_estimate = time.time() - self.run_t0
+                self.ui(lambda r=self.run_id: self.start_cycle(r))
                 self.log(PANE_DASH, f"Executar Agora: OK - {res.get('msg', '')} {res.get('title', '')}")
             else:
-                if plat == "shein" and self.shopee_var.get():
-                    fb_payload, _, _ = self.build_payload(override_platform="shopee")
-                    res = http_json("http://127.0.0.1:3001/api/run-n8n", "POST", fb_payload, timeout=300)
-                if not res.get("ok") and plat in ("shein", "shopee"):
-                    fb_payload, _, _ = self.build_payload(override_platform="ml")
-                    res = http_json("http://127.0.0.1:3001/api/run-n8n", "POST", fb_payload, timeout=300)
-                if res.get("ok"):
-                    self.ui(lambda r=self.run_id, i=idx: (self.advance_cycle(i), self.start_cycle(r)))
-                    self.run_estimate = time.time() - self.run_t0
-                    self.log(PANE_DASH, f"Executar Agora (fallback): OK - {res.get('msg', '')} {res.get('title', '')}")
-                else:
-                    msg = res.get("msg", str(res)); self.log(PANE_DASH, f"Executar Agora FALHOU: {msg}")
-                    self.alert("Executar Agora falhou", msg)
+                msg = res.get("msg", str(res)); self.log(PANE_DASH, f"Executar Agora FALHOU: {msg}")
+                self.alert("Executar Agora falhou", msg)
         except Exception as e:
             self.log(PANE_DASH, f"Executar Agora FALHOU: {e}"); self.alert("Executar Agora falhou", f"{e}\n\nO robo esta rodando?")
         def done():
