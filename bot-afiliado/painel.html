@@ -1,40 +1,71 @@
 <!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Octo Promoções - Painel</title>
-<style>body{margin:0;font-family:Inter,Arial,sans-serif;background:#0f0f1a;color:#fff}header{background:linear-gradient(90deg,#6d28d9,#2563eb);padding:20px 24px}header h1{margin:0;font-size:24px}header p{margin:4px 0 0;opacity:.85}.wrap{max-width:1100px;margin:0 auto;padding:20px;display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{background:#1a1a2e;border:1px solid #2a2a44;border-radius:16px;padding:18px}.card h2{margin:0 0 12px;font-size:16px}.big{font-size:42px;font-weight:800;color:#22c55e}.row{display:flex;gap:8px;flex-wrap:wrap}button{background:#2563eb;color:#fff;border:0;padding:10px 16px;border-radius:10px;cursor:pointer;font-weight:700}button.green{background:#16a34a}button.gray{background:#334155}input,select{width:100%;padding:10px;border-radius:10px;border:1px solid #334155;background:#0f0f1a;color:#fff;margin:6px 0 12px;box-sizing:border-box}label{font-size:13px;opacity:.8}.log{background:#000;color:#a7f3d0;padding:12px;border-radius:10px;height:260px;overflow:auto;font-family:monospace;font-size:12px;white-space:pre-wrap}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#22c55e}.dot.off{background:#ef4444}.full{grid-column:1/-1}@media(max-width:700px){.wrap{grid-template-columns:1fr}}</style></head>
-<body><header><h1>🚀 Octo Promoções - Painel de Controle</h1><p>Robô Mercado Livre + WhatsApp - 1 HTML para iniciar e acompanhar tudo</p></header><div style="background:#f59e0b;color:#000;padding:12px 24px;font-weight:700">1 - Selecione o perfil do Chrome antes de Executar:</div><div id="perfisBox" style="background:#1e1e2e;padding:12px 24px"><div id="perfis">Carregando perfis...</div><div id="perfilSel" style="margin-top:8px;color:#fff">Perfil selecionado: (nenhum - se tem 1 perfil, abre sozinho)</div></div>
-<div class="wrap">
-<div class="card"><h2>⏱️ Próximo Run</h2><div class="big" id="count">--:--</div><div id="nextInfo">Carregando...</div><div class="row" style="margin-top:12px"><button class="green" onclick="runNow()">▶ Executar Agora</button><button onclick="refresh()">🔄 Atualizar</button><button class="gray" onclick="resync()">🔁 Recopiar perfil</button><button class="gray" onclick="toggleAuto()">⏯ Automático: <span id="autoLbl">...</span></button></div><p style="font-size:13px;opacity:.8">O robô roda a cada <b id="intervalLabel">30</b> min sozinho (agendador do próprio robô, sem n8n).</p></div>
-<div class="card"><h2>🟢 Status</h2><p><span class="dot" id="dotRobot"></span> Robô: <span id="stRobot">...</span></p><p><span class="dot" id="dotGw"></span> Gateway WhatsApp: <span id="stGw">...</span></p><p>Último run: <b id="lastRun">-</b></p><p>Última oferta: <b id="lastOffer">-</b></p><p>Plataforma: <b id="platformLabel">-</b></p><p>Shopee pendentes: <b id="shopeePending">-</b></p><p>Grupo: <b id="groupLabel">120363431982570926@g.us</b></p></div>
-<div class="card"><h2>⚙️ Configuração</h2><label>ID do Grupo WhatsApp</label><input id="groupId" value="120363431982570926@g.us"><label>Query / Nicho (vazio = 1ª oferta de /ofertas)</label><input id="query" placeholder="Ex: tenis corrida, fitness, whey"><label>Intervalo (min)</label><input id="interval" type="number" value="30"><label style="display:flex;gap:8px;align-items:center;opacity:1;margin:6px 0 12px"><input id="onlyLightning" type="checkbox" style="width:auto;margin:0">Somente ofertas relampago</label><label style="display:flex;gap:8px;align-items:center;opacity:1;margin:6px 0 12px"><input id="shopeeEnabled" type="checkbox" style="width:auto;margin:0">Ativar Shopee (intercala com ML)</label><button onclick="saveConfig()">💾 Salvar no Robô</button><div id="saveMsg"></div></div>
-<div class="card"><h2>👀 Preview do Card</h2><div style="background:#075e54;padding:14px;border-radius:12px"><div style="background:#fff;color:#111;padding:12px;border-radius:10px">🔥 <b id="pvTitle">Tênis Vans Ultrarange Vr3</b><br><s>R$ 499,00</s> ➡ <b>R$ 349,00</b> (-30%)<br>🔗 <span style="color:#2563eb">meli.la/1v76x31</span><br><small>Promoção sujeita a alteração</small></div></div><p style="font-size:13px">Query atual: <b id="pvQuery">(vazio = 1ª oferta)</b></p></div>
-<div class="card full"><h2>📋 Logs (ao vivo)</h2><div class="log" id="logs">Carregando logs...</div><div class="row" style="margin-top:10px"><button onclick="refresh()">Atualizar Logs</button><button class="gray" onclick="document.getElementById('logs').textContent=''">Limpar Tela</button></div><p style="font-size:13px;opacity:.8">Como iniciar: Abra o ABRIR-APP.bat e clique em INICIAR TUDO; depois acompanhe por aqui.</p></div>
-</div>
+<style>:root{--f:#eef3f1;--c:#fff;--t:#10231f;--v:#0a7a4b;--r:#c2410c;--l:#d5dfdb}*{box-sizing:border-box}body{margin:0;background:var(--f);color:var(--t);font:15px/1.45 system-ui,sans-serif}
+header{background:var(--t);color:#fff;padding:14px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}header h1{margin:0 auto 0 0;font-size:1.2rem}
+.pill{border-radius:99px;padding:4px 12px;background:#475569;font-size:.85rem}.pill.ok{background:var(--v)}.pill.no{background:var(--r)}
+main{max-width:1100px;margin:auto;padding:12px;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+section{background:var(--c);border:1px solid var(--l);border-radius:12px;padding:14px}section h2{margin:0 0 8px;font-size:1rem}.full{grid-column:1/-1}
+#count{font-size:3rem;font-weight:800;font-variant-numeric:tabular-nums}.nums{display:flex;gap:18px}.nums b{display:block;font-size:2rem;color:var(--v)}
+button{font:inherit;font-weight:700;border:0;border-radius:8px;padding:10px 14px;background:var(--t);color:#fff;cursor:pointer;margin:4px 4px 0 0}button:disabled{opacity:.45;cursor:default}
+button.alt{background:#e2e8e5;color:var(--t)}button.sel{background:var(--v);color:#fff}input{font:inherit;width:100%;padding:9px;border:1px solid var(--l);border-radius:8px;margin:2px 0 8px}
+.tab{overflow:auto;max-height:340px}table{width:100%;border-collapse:collapse;font-size:.9rem}td{padding:7px 6px;border-bottom:1px solid var(--l);vertical-align:top}
+pre{background:#0b1512;color:#c7f9e0;padding:10px;border-radius:8px;height:260px;overflow:auto;white-space:pre-wrap;font-size:12px;margin:0}</style></head><body>
+<header><h1>🐙 Octo Promoções</h1><span class="pill" id="stRobo">Robô</span><span class="pill" id="stGw">WhatsApp</span></header>
+<main>
+<section><h2>Próximo envio</h2><div id="count">--:--</div><div id="info">Carregando...</div><button id="run">Executar agora</button><button class="alt" id="auto">Automático</button></section>
+<section><h2>Hoje</h2><div class="nums"><div><b id="nEnv">0</b>enviados</div><div><b id="nDesc">0</b>descartados</div><div><b id="nFalha">0</b>com falha</div></div><p>Última oferta: <span id="ultima">-</span></p></section>
+<section><h2>Ajustes rápidos</h2><label>Grupo do WhatsApp (ID)<input id="grupo"></label><label>Intervalo (min)<input id="intervalo" type="number" min="1"></label><button id="salvar">Salvar</button> <span id="msg" role="status"></span></section>
+<section><h2>Perfil do Chrome</h2><div id="perfis">Carregando...</div><button class="alt" id="recopiar">Recopiar perfil</button></section>
+<section class="full"><h2>Últimos envios</h2><input id="busca" type="search" placeholder="Buscar no histórico" aria-label="Buscar no histórico"><div class="tab"><table><tbody id="hist"></tbody></table></div></section>
+<section class="full"><h2>Registro do robô</h2><pre id="logs"></pre></section>
+</main>
 <script>
-const ROBOT=''; // mesma origem, sem CORS
-async function refresh(){ try{ const r=await fetch(ROBOT+'/api/status'); const s=await r.json(); document.getElementById('count').textContent=s.remainText; document.getElementById('nextInfo').textContent='Próximo: '+ (s.nextRun?new Date(s.nextRun).toLocaleString('pt-BR'):'-'); document.getElementById('lastRun').textContent=s.lastRun?new Date(s.lastRun).toLocaleString('pt-BR'):'-'; document.getElementById('lastOffer').textContent=s.lastOffer||'-'; document.getElementById('intervalLabel').textContent=s.intervalMin; document.getElementById('groupLabel').textContent=s.groupId; document.getElementById('pvQuery').textContent=s.query||'(vazio = 1ª oferta)'; document.getElementById('onlyLightning').checked=!!s.onlyLightning; document.getElementById('shopeeEnabled').checked=!!s.shopeeEnabled; document.getElementById('platformLabel').textContent=s.platform==='shopee'?'SHOPEE':'MERCADO LIVRE'; document.getElementById('shopeePending').textContent=(s.shopeePending!==undefined?s.shopeePending:'-'); document.getElementById('stRobot').textContent='Online'; document.getElementById('autoLbl').textContent=s.auto?'LIGADO':'PAUSADO'; }catch(e){ document.getElementById('stRobot').textContent='Offline - clique em INICIAR TUDO no app'; document.getElementById('dotRobot').className='dot off'; document.getElementById('count').textContent='OFF'; }
-try{ const g=await fetch('http://localhost:3000/api/status',{headers:{'X-Api-Key':'octo123456'}}); document.getElementById('stGw').textContent=g.ok?'Online':'Offline'; if(!g.ok) document.getElementById('dotGw').className='dot off'; }catch(e){ document.getElementById('stGw').textContent='Offline - rode node gateway.js'; document.getElementById('dotGw').className='dot off'; }
-try{ const l=await fetch(ROBOT+'/api/logs'); const j=await l.json(); document.getElementById('logs').textContent=j.logs.join('\n')||'Sem logs ainda'; }catch(e){} }
-async function saveConfig(){ const shopeeEnabled=!!document.getElementById('shopeeEnabled').checked; if(shopeeEnabled) document.getElementById('onlyLightning').checked=false; const body={groupId:document.getElementById('groupId').value, query:document.getElementById('query').value, intervalMin:Number(document.getElementById('interval').value), onlyLightning:!!document.getElementById('onlyLightning').checked, shopeeEnabled:shopeeEnabled}; const r=await fetch(ROBOT+'/api/config',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); const j=await r.json(); document.getElementById('saveMsg').textContent='✅ Salvo! Próximo run: '+new Date(j.nextRun).toLocaleString('pt-BR'); refresh(); }
-async function runNow(){ document.getElementById("saveMsg").textContent="Executando... (pode levar 1-2 min)"; try{ var r=await fetch(ROBOT+"/api/run-n8n",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({query:document.getElementById("query").value,groupId:document.getElementById("groupId").value,onlyLightning:!!document.getElementById("onlyLightning").checked,shopeeEnabled:!!document.getElementById("shopeeEnabled").checked})}); var j=await r.json(); alert((j.ok?"OK: ":"FALHOU: ")+j.msg); }catch(e){ alert("Erro: "+e.message); } refresh(); }
-async function resync(){ if(!confirm("Apagar a copia do perfil do robo e copiar de novo do Chrome na proxima execucao?")) return; var r=await fetch(ROBOT+"/api/resync-profile",{method:"POST"}); var j=await r.json(); alert(j.ok?"Ok! Clique em Executar Agora para copiar de novo.":"Erro: "+j.msg); }
-async function toggleAuto(){ var r=await fetch(ROBOT+"/api/auto",{method:"POST"}); await r.json(); refresh(); }
-refresh(); setInterval(refresh, 15000);
-
-fetch("/api/profiles").then(function(r){return r.json();}).then(function(d){
-  var el=document.getElementById("perfis"); el.textContent="";
-  if(!d.profiles||!d.profiles.length){el.textContent="Nenhum perfil achado";return;}
-  d.profiles.forEach(function(p,i){
-    var b=document.createElement("button"); b.textContent=(i+1)+" - "+p.label;
-    b.style.cssText="margin:4px;padding:10px 14px;border-radius:8px;border:1px solid #a855f7;background:"+(d.selected===p.dir?"#a855f7":"#2a2a3a")+";color:#fff;cursor:pointer;font-weight:700";
-    b.addEventListener("click",function(){selPerfil(p.dir,b);}); el.appendChild(b);
-  });
-  if(d.selected) document.getElementById("perfilSel").textContent="Perfil selecionado: "+d.selected;
-});
-function selPerfil(dir,btn){
-  fetch("/api/select-profile",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({profile:dir})})
-  .then(function(r){return r.json();}).then(function(){
-    document.getElementById("perfilSel").textContent="Perfil selecionado: "+dir+" - agora clique em Executar Agora";
-    document.querySelectorAll("#perfis button").forEach(function(b){b.style.background="#2a2a3a";});
-    btn.style.background="#a855f7";
-  });
+const $=id=>document.getElementById(id); let st=null, hist=[], rodando=false;
+const j=async(u,body)=>{ const r=await fetch(u, body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); if(!r.ok) throw new Error('erro '+r.status); return r.json(); };
+const pill=(id,ok,t)=>{ $(id).className='pill '+(ok?'ok':'no'); $(id).textContent=t; };
+function relogio(){
+  if(!st||!st.nextRun){ $('count').textContent='--:--'; return; }
+  const s=Math.max(0,Math.round((new Date(st.nextRun)-Date.now())/1000)), h=Math.floor(s/3600), m=String(Math.floor(s%3600/60)).padStart(2,'0');
+  $('count').textContent=st.running?'Enviando':!st.auto?'Pausado':(h?h+':':'')+m+':'+String(s%60).padStart(2,'0');
 }
+function tabela(){
+  const q=$('busca').value.toLowerCase();
+  $('hist').replaceChildren(...hist.filter(h=>(h.title||'').toLowerCase().includes(q)).slice(0,60).map(h=>{
+    const tr=document.createElement('tr'), link=h.afiliado||h.id||'';
+    const cel=t=>{const td=document.createElement('td'); td.textContent=t; tr.append(td); return td;};
+    cel(new Date(h.at).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}));
+    cel(h.status||'registrado').style.color=h.status==='enviado'?'var(--v)':'var(--r)';
+    const td=cel(''); if(/^https?:/.test(link)){ const a=document.createElement('a'); a.href=link; a.target='_blank'; a.rel='noopener'; a.textContent=h.title||link; td.append(a); } else td.textContent=h.title||link;
+    cel(h.price?Number(h.price).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}):'');
+    return tr;
+  }));
+  const hoje=hist.filter(h=>new Date(h.at).toDateString()===new Date().toDateString()), n=p=>hoje.filter(h=>p.test(h.status||'')).length;
+  $('nEnv').textContent=n(/^enviado/); $('nDesc').textContent=n(/^descartado/); $('nFalha').textContent=n(/^(falha|incerto)/);
+}
+async function atualizar(){
+  try{
+    st=await j('/api/status'); pill('stRobo',true,'Robô online');
+    $('info').textContent='Intervalo de '+st.intervalMin+' min'+(st.outside?' · fora do horário':'');
+    $('auto').textContent=st.auto?'Pausar automático':'Ligar automático'; $('ultima').textContent=st.lastOffer||'-';
+    for(const [id,v] of [['grupo',st.groupId],['intervalo',st.intervalMin]]) if(document.activeElement!==$(id) && !$(id).dataset.mudou) $(id).value=v||'';
+    $('run').disabled=rodando||st.running;
+  }catch{ st=null; pill('stRobo',false,'Robô offline'); $('info').textContent='Clique em INICIAR no app'; $('run').disabled=true; }
+  try{ const r=await fetch('http://localhost:3000/api/status',{headers:{'X-Api-Key':'octo123456'}}); pill('stGw',r.ok,r.ok?'Gateway online':'Gateway com erro'); }catch{ pill('stGw',false,'Gateway offline'); }
+  try{ hist=await j('/api/history'); tabela(); }catch{}
+  try{ const l=await j('/api/logs'), el=$('logs'), fim=el.scrollTop+el.clientHeight>=el.scrollHeight-20;
+    el.textContent=l.logs.filter(x=>!/cookie/i.test(x)).join('\n'); if(fim) el.scrollTop=el.scrollHeight; }catch{}
+}
+async function perfis(){
+  try{ const d=await j('/api/profiles');
+    $('perfis').replaceChildren(...(d.profiles||[]).map(p=>{ const b=document.createElement('button'); b.textContent=p.label; b.className=d.selected===p.dir?'sel':'alt';
+      b.onclick=async()=>{ await j('/api/select-profile',{profile:p.dir}); perfis(); }; return b; }));
+  }catch{ $('perfis').textContent='Não foi possível listar os perfis.'; }
+}
+$('run').onclick=async()=>{ rodando=true; $('run').disabled=true; $('msg').textContent='Enviando, pode levar alguns minutos...';
+  try{ const r=await j('/api/run-n8n',{}); $('msg').textContent=(r.ok?'Enviado. ':'Falhou: ')+(r.msg||''); }catch(e){ $('msg').textContent='Erro: '+e.message; } rodando=false; atualizar(); };
+$('auto').onclick=async()=>{ await j('/api/auto',{}); atualizar(); };
+for(const id of ['grupo','intervalo']) $(id).oninput=()=>$(id).dataset.mudou='1';
+$('salvar').onclick=async()=>{ try{ await j('/api/config',{groupId:$('grupo').value.trim(), intervalMin:Number($('intervalo').value)}); delete $('grupo').dataset.mudou; delete $('intervalo').dataset.mudou; $('msg').textContent='Salvo. O app pode sobrescrever ao mudar algo nele.'; atualizar(); }catch(e){ $('msg').textContent='Não salvou: '+e.message; } };
+$('recopiar').onclick=async()=>{ try{ await j('/api/resync-profile',{}); $('msg').textContent='O perfil será copiado no próximo envio.'; }catch(e){ $('msg').textContent='Erro: '+e.message; } };
+$('busca').oninput=tabela;
+perfis(); atualizar(); setInterval(atualizar,5000); setInterval(relogio,1000);
 </script></body></html>
