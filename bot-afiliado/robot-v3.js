@@ -170,7 +170,7 @@ function parseCommission(text){   // "12% de comissao", "comissao ... 12%"
   return null;
 }
 function lowCommission(c){ return STATE.minCommission>0 && c!==null && c < STATE.minCommission; }
-function applyHours(b){ if(!b) return; if(b.shopeeMinComm!==undefined) STATE.shopeeMinComm=parseFloat(b.shopeeMinComm)||0; if(b.shopeeOn!==undefined) STATE.shopeeOn=!!b.shopeeOn; if(b.sheinOn!==undefined) STATE.sheinOn=!!b.sheinOn; if(b.onlyLightning!==undefined) STATE.onlyLightning=!!b.onlyLightning; if(b.tomorrow!==undefined) STATE.tomorrow=!!b.tomorrow; if(b.maxPrice!==undefined){ const m=parseFloat(b.maxPrice); if(!isNaN(m)) STATE.maxPrice=Math.max(0,m); } if(b.freeShipping!==undefined) STATE.freeShipping=!!b.freeShipping; if(b.fullOnly!==undefined) STATE.fullOnly=!!b.fullOnly; if(b.minCommission!==undefined){ const c=parseFloat(b.minCommission); if(!isNaN(c)) STATE.minCommission=Math.max(0,c); } if(b.minRating!==undefined){ const r=parseFloat(b.minRating); if(!isNaN(r)) STATE.minRating=Math.min(5,Math.max(0,r)); } if(b.minSales!==undefined){ const v=parseInt(b.minSales,10); if(!isNaN(v)) STATE.minSales=Math.max(0,v); } if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
+function applyHours(b){ if(!b) return; if(b.lomadeeOn!==undefined) STATE.lomadeeOn=!!b.lomadeeOn; if(b.shopeeBusca!==undefined) STATE.shopeeBusca=!!b.shopeeBusca; if(b.shopeeMinComm!==undefined) STATE.shopeeMinComm=parseFloat(b.shopeeMinComm)||0; if(b.shopeeOn!==undefined) STATE.shopeeOn=!!b.shopeeOn; if(b.sheinOn!==undefined) STATE.sheinOn=!!b.sheinOn; if(b.onlyLightning!==undefined) STATE.onlyLightning=!!b.onlyLightning; if(b.tomorrow!==undefined) STATE.tomorrow=!!b.tomorrow; if(b.maxPrice!==undefined){ const m=parseFloat(b.maxPrice); if(!isNaN(m)) STATE.maxPrice=Math.max(0,m); } if(b.freeShipping!==undefined) STATE.freeShipping=!!b.freeShipping; if(b.fullOnly!==undefined) STATE.fullOnly=!!b.fullOnly; if(b.minCommission!==undefined){ const c=parseFloat(b.minCommission); if(!isNaN(c)) STATE.minCommission=Math.max(0,c); } if(b.minRating!==undefined){ const r=parseFloat(b.minRating); if(!isNaN(r)) STATE.minRating=Math.min(5,Math.max(0,r)); } if(b.minSales!==undefined){ const v=parseInt(b.minSales,10); if(!isNaN(v)) STATE.minSales=Math.max(0,v); } if(b.rotate!==undefined) STATE.rotate=!!b.rotate; if(b.searchTerm!==undefined) STATE.searchTerm=String(b.searchTerm||'').trim(); if(b.minDiscount!==undefined){ const d=parseInt(b.minDiscount,10); if(!isNaN(d)) STATE.minDiscount=Math.min(95,Math.max(0,d)); } const c=v=>Math.min(23,Math.max(0,parseInt(v,10))); if(b.startHour!==undefined && !isNaN(c(b.startHour))) STATE.startHour=c(b.startHour); if(b.endHour!==undefined && !isNaN(c(b.endHour))) STATE.endHour=c(b.endHour); }
 function scheduleNext(){
   let t = new Date(Date.now()+STATE.intervalMin*60000);
   if(!inWindow(t)) t = nextWindowStart(new Date());   // passou do horario: retoma na proxima abertura
@@ -251,10 +251,11 @@ async function gotoWithRetry(p, url, label){
 }
 async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undefined) STATE.query=queryOverride; STATE.lastRun=new Date().toISOString(); scheduleNext(); log('Scan iniciado - query: '+(STATE.query||'(vazio = 1a oferta)')); await closeBrowser();
   const p = await getPage();
-  const termo = (STATE.searchTerm||'').trim();            // busca personalizada (tem prioridade sobre o nicho)
+  const termos = String(STATE.searchTerm||'').split(',').map(t=>t.trim()).filter(Boolean);
+  const termo = termos.length ? termos[(STATE.termIdx=(STATE.termIdx||0)+1) % termos.length] : '';            // busca personalizada (tem prioridade sobre o nicho)
   const nicho = termo ? '' : (STATE.query||'').trim();
   // MLB1276 = Esportes e Fitness
-  const searchBase = 'https://lista.mercadolivre.com.br/' + encodeURIComponent(termo.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''));
+  let searchBase = 'https://lista.mercadolivre.com.br/' + encodeURIComponent(termo.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,''));
   const filtros = (STATE.fullOnly?'_Frete_Full':'') + (STATE.freeShipping?'_CustoFrete_Gratis':'') + (STATE.tomorrow?'_TempoFrete_DiaSeguinte':'')
     + (STATE.minDiscount>=10?'_Discount_'+STATE.minDiscount+'-100':'') + (STATE.maxPrice>0?'_PriceRange_0BRL-'+Math.round(STATE.maxPrice)+'BRL':'');
   const fim = '_NoIndex_True' + (STATE.onlyLightning?'_promotion*type_lightning':'');
@@ -268,7 +269,18 @@ async function getFirstOfferFromOfertas(queryOverride){ if(queryOverride!==undef
   let somenteKit = tipo==='kit' && !STATE.onlyLightning;
   if(tipo) log('Intercalando: proximo tipo = '+tipo.toUpperCase());
   log((termo ? 'Busca: "'+termo+'"' : 'Nicho: ' + (nicho||'Todas as ofertas')) + ' | Desconto minimo: ' + STATE.minDiscount + '%' + ' | Relampagos hoje: ' + getLightningSlots().map(s=>s.label).join(', ') + ' | Ja enviados: ' + LIGHTNING.sent.length + '/3');
-  await gotoWithRetry(p, searchUrl, 'Ofertas ML');
+  if(termo){
+    let digitou=false;
+    try{
+      await gotoWithRetry(p, 'https://www.mercadolivre.com.br/', 'Mercado Livre');
+      const box=p.locator('input.nav-search-input, input[name="as_word"]').first();
+      await box.fill(termo, {timeout:10000}); await box.press('Enter');
+      await p.waitForURL(/lista\.mercadolivre/, {timeout:30000}); await p.waitForTimeout(3000);
+      searchBase = p.url().split('#')[0].split('?')[0].replace(/_NoIndex_True.*$/,''); digitou=true; log('Busquei no ML: '+termo);
+    }catch(e){ log('Campo de busca do ML nao respondeu, usando o endereco direto'); }
+    await gotoWithRetry(p, searchBase+filtros+fim, 'Busca ML');
+    if(!digitou) log('Busca por endereco: '+termo);
+  } else await gotoWithRetry(p, searchUrl, 'Ofertas ML');
   await p.waitForTimeout(3000);
   if(nicho){
     // procura o texto em QUALQUER elemento (a lista do ML nem sempre usa link/botao), esperando ate 25s carregar
@@ -597,25 +609,26 @@ app.get('/api/config', (req,res)=>{ res.json({ intervalMin:STATE.intervalMin, qu
 app.post('/api/config', (req,res)=>{ applyHours(req.body); if(req.body.intervalMin) STATE.intervalMin=Number(req.body.intervalMin); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.groupId) STATE.groupId=req.body.groupId; scheduleNext(); res.json({ ok:true, config:{ intervalMin:STATE.intervalMin, query:STATE.query, groupId:STATE.groupId }, nextRun:STATE.nextRun }); });
 function proximoLink(loja){
   try{ const arq=path.join(__dirname,'links-'+loja+'.json'); if(!fs.existsSync(arq)) fs.writeFileSync(arq,'[]');
-    return JSON.parse(fs.readFileSync(arq,'utf8')).find(i=>i.link && i.title && i.price>0 && (i.image || loja==='shopee') && !(loja==='shopee' && i.commission>0 && i.commission<STATE.shopeeMinComm) && !isAlreadySent(i.link, i.title)) || null;
+    return JSON.parse(fs.readFileSync(arq,'utf8')).find(i=>i.link && i.title && i.price>0 && (i.image || (loja!=='lomadee' && !i.semFoto)) && !(loja==='shopee' && i.commission>0 && i.commission<STATE.shopeeMinComm) && !isAlreadySent(i.link, i.title)) || null;
   }catch(e){ log('Erro lendo links-'+loja+'.json: '+e.message); return null; }
 }
 // O CSV da Shopee nao traz foto: tenta a meta og:image e depois abre a pagina no Chrome do robo
 async function fotoShopee(it){
   const url = it.produto || it.link;
   try{ const r=await fetch(url,{headers:{'User-Agent':'facebookexternalhit/1.1'},signal:AbortSignal.timeout(15000)});
-    const m=(await r.text()).match(/property="og:image"\s+content="([^"]+susercontent[^"]+)"/i); if(m) return m[1]; }catch(e){}
+    const m=(await r.text()).match(/property="og:image"\s+content="([^"]*(?:susercontent|ltwebstatic)[^"]+)"/i); if(m) return m[1]; }catch(e){}
   try{ const p=await getPage(); await p.goto(url,{waitUntil:'domcontentloaded',timeout:60000}); await p.waitForTimeout(8000);
-    return await p.evaluate(()=>{ const imgs=[...document.images].filter(i=>i.src.includes('susercontent.com/file/') && i.naturalWidth>=300).sort((a,b)=>b.naturalWidth*b.naturalHeight-a.naturalWidth*a.naturalHeight);
+    return await p.evaluate(()=>{ const imgs=[...document.images].filter(i=>/susercontent\.com\/file\/|ltwebstatic\.com\/images/.test(i.src) && i.naturalWidth>=300).sort((a,b)=>b.naturalWidth*b.naturalHeight-a.naturalWidth*a.naturalHeight);
       return imgs.length ? imgs[0].src.replace(/@resize[^/?]*|_tn(?=$|\?)/,'') : ''; });
   }catch(e){ log('Foto Shopee: '+e.message); return ''; }
 }
 async function enviarLink(loja, it, res, myGen){
   let img=null;
-  if(!it.image && loja==='shopee'){
+  if(!it.image && loja!=='lomadee'){
     it.image = await fotoShopee(it) || '';
-    log(it.image ? 'Foto Shopee encontrada' : 'Foto Shopee NAO encontrada: '+(it.produto||it.link));
-    if(it.image) try{ const arq=path.join(__dirname,'links-shopee.json'); const l=JSON.parse(fs.readFileSync(arq,'utf8')); const x=l.find(i=>i.link===it.link); if(x){ x.image=it.image; fs.writeFileSync(arq,JSON.stringify(l,null,2)); } }catch(e){}
+    log(it.image ? 'Foto '+loja+' encontrada' : 'Foto '+loja+' NAO encontrada: '+(it.produto||it.link));
+    try{ const arq=path.join(__dirname,'links-'+loja+'.json'); const l=JSON.parse(fs.readFileSync(arq,'utf8')); const x=l.find(i=>i.link===it.link); if(x){ if(it.image) x.image=it.image; else x.semFoto=true; fs.writeFileSync(arq,JSON.stringify(l,null,2)); } }catch(e){}
+    if(!it.image){ STATE.platIdx++; return res.json({ok:false, msg:'Sem foto para o produto '+loja+' - escolha a foto no cadastro'}); }
   }
   if(/^https?:/i.test(it.image)) img = await baixarImagem(it.image);
   else { try{ const b=fs.readFileSync(it.image); img={ base64:b.toString('base64'), mimetype: /\.png$/i.test(it.image)?'image/png':'image/jpeg' }; }catch(e){} }
@@ -629,7 +642,7 @@ async function enviarLink(loja, it, res, myGen){
     const t = await r.text(); if(!r.ok) throw new Error(t.slice(0,100));
   }catch(e){ entry.status='incerto: '+e.message+' (nao reenviado)'; saveHistory(); return res.json({ok:false, msg:'Envio '+loja+' sem confirmacao: '+e.message}); }
   entry.status='enviado'; saveHistory(); STATE.lastSendAt=Date.now(); log('ENVIADO ('+loja+'): '+it.title);
-  await publicarSite({titulo:it.title, preco:it.price, preco_antigo:it.old||0, link:it.link, loja:loja==='shopee'?'Shopee':'Shein', imagem:it.image});
+  await publicarSite({titulo:it.title, preco:it.price, preco_antigo:it.old||0, link:it.link, loja:{shopee:'Shopee',shein:'Shein',lomadee:'Lomadee'}[loja], imagem:it.image});
   return res.json({ok:true, msg:'Enviado link '+loja, title:it.title});
 }
 // Publica na loja (ingest.php). site-config.json: {"url":"https://.../ingest.php","chave":"<ingest_token>"}. Falha aqui nunca afeta o envio.
@@ -646,6 +659,92 @@ async function publicarSite(d){
     log(r.ok ? 'Salvo na loja: '+d.titulo : 'Loja recusou ('+r.status+'): '+(await r.text()).slice(0,200));
   }catch(e){ log('Loja fora do ar: '+e.message); }
 }
+async function buscarShopee(){
+  const termos=String(STATE.searchTerm||'').split(',').map(t=>t.trim()).filter(Boolean); if(!termos.length) return null;
+  const termo=termos[(STATE.shopeeTermo=(STATE.shopeeTermo||0)+1) % termos.length];
+  const p=await getPage();
+  await p.goto('https://affiliate.shopee.com.br/offer/product_offer',{waitUntil:'domcontentloaded',timeout:60000});
+  const box=p.locator('input[placeholder*="Buscar"]').first(); await box.fill(termo,{timeout:20000}); await box.press('Enter');
+  try{ await p.getByRole('button',{name:'Pesquisar'}).click({timeout:5000}); }catch(e){}
+  await p.waitForTimeout(6000); log('Busquei na Shopee: '+termo);
+  const botoes=p.locator('button[class*="AffiliateItemCard__getlinkBtn"]'); const total=await botoes.count();
+  for(let i=0;i<Math.min(total,30);i++){
+    const d=await botoes.nth(i).evaluate(b=>{ let c=b; for(let k=0;k<8 && c.parentElement;k++){ c=c.parentElement; if(/comiss/i.test(c.innerText) && c.querySelector('img')) break; }
+      const linhas=c.innerText.split('\n').map(x=>x.trim()).filter(Boolean);
+      const img=[...c.querySelectorAll('img')].map(x=>x.src).find(s=>s.includes('susercontent'))||'';
+      const fundo=[...c.querySelectorAll('[style*="susercontent"]')].map(x=>(x.style.backgroundImage.match(/url\("?([^")]+)/)||[])[1]).find(Boolean)||'';
+      return { texto:c.innerText, title:linhas.filter(x=>!/OFF$|^\d+%|R\$|comiss|vendas|Obter link|Oficial|Indicado/i.test(x)).sort((a,b)=>b.length-a.length)[0]||'', image:(img||fundo).replace(/_tn(?=$|\?)|@resize[^/?]*/,'') }; });
+    const pm=d.texto.match(/R\$\s*([\d.]+,\d{2})/), cm=d.texto.match(/comiss[ãa]o\s*(\d+(?:[.,]\d+)?)\s*%/i);
+    const price=pm?parseFloat(pm[1].replace(/\./g,'').replace(',','.')):0, commission=cm?parseFloat(cm[1].replace(',','.')):0;
+    if(!d.title || !d.image || !price || commission < STATE.shopeeMinComm) continue;
+    if(STATE.maxPrice>0 && price>STATE.maxPrice) continue;
+    if(isAlreadySent('shopee:'+d.title, d.title)) continue;
+    await botoes.nth(i).click(); await p.waitForTimeout(4000);
+    const link=await p.evaluate(()=>{ const t=[document.body.innerText, ...[...document.querySelectorAll('textarea,input')].map(e=>e.value)].join(' '); const m=t.match(/https:\/\/s\.shopee\.com\.br\/\w+/); return m?m[0]:''; });
+    if(!link){ log('Shopee: nao achei o link no popup'); return null; }
+    log('Shopee: '+d.title.slice(0,60)+' | R$ '+fmt(price)+' | comissao '+commission+'% | '+link);
+    return { link, title:d.title, price, old:0, image:d.image, commission };
+  }
+  log('Shopee: nenhum produto novo nos filtros ('+total+' cards lidos)'); return null;
+}
+// Lomadee: busca no catalogo pela API oficial e gera o link de afiliado (precisa de products:read e shortener:write)
+function tokenLomadee(){ try{ return JSON.parse(fs.readFileSync(path.join(__dirname,'lomadee-config.json'),'utf8').replace(/^\uFEFF/,'')).token||''; }catch(e){ return ''; } }
+async function precoDaPagina(url){
+  try{ const h=await (await fetch(url,{headers:{'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0'},signal:AbortSignal.timeout(15000)})).text();
+    const m=h.match(/product:price:amount"\s+content="([\d.]+)"/i) || h.match(/"(?:lowPrice|price)"\s*:\s*"?(\d+(?:\.\d+)?)/);
+    return m?parseFloat(m[1]):0; }catch(e){ return 0; }
+}
+async function buscarLomadee(){
+  const token=tokenLomadee(); if(!token) return null;
+  const api=async(rota,body)=>{ const r=await fetch('https://api.lomadee.com.br'+rota,{method:body?'POST':'GET',headers:{'x-api-key':token,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(30000)});
+    const t=await r.text(); if(!r.ok) throw new Error('Lomadee '+r.status+': '+t.slice(0,150)); return JSON.parse(t); };
+  const termos=String(STATE.searchTerm||'').split(',').map(t=>t.trim()).filter(Boolean);
+  const q=new URLSearchParams({limit:'100', isAvailable:'true'});
+  if(termos.length) q.set('search', termos[(STATE.lomTermo=(STATE.lomTermo||0)+1)%termos.length]); else q.set('page', String(1+Math.floor(Math.random()*20)));
+  let resp=await api('/affiliate/products?'+q);
+  const paginas=Math.min(100, Math.ceil((resp.count||0)/100));
+  if(!termos.length && paginas>0 && Number(q.get('page'))>paginas){ q.set('page', String(1+Math.floor(Math.random()*paginas))); resp=await api('/affiliate/products?'+q); }
+  const lista=resp.data||[];
+  const bons=[];
+  for(const x of lista){
+    const op=(x.options||[]).find(o=>o.available!==false && o.pricing&&o.pricing[0]) || (x.options||[])[0]; const pr=op&&op.pricing&&op.pricing[0];
+    const image=((x.images||[])[0]||{}).url || (((op||{}).images||[])[0]||{}).url;
+    if(!pr||!image||!x.url||!x.name) continue;
+    const price=Number(pr.price), old=Number(pr.listPrice)>price?Number(pr.listPrice):0, off=old?Math.round(100-price/old*100):0;
+    if(!(price>0) || (STATE.maxPrice>0 && price>STATE.maxPrice) || off<STATE.minDiscount || isAlreadySent(x.url,x.name)) continue;
+    bons.push({org:x.organizationId, url:x.url, title:x.name.slice(0,150), price, old, image});
+  }
+  log('Lomadee: '+lista.length+' produtos, '+bons.length+' novos nos filtros (desconto '+STATE.minDiscount+'%+)');
+  bons.sort(()=>Math.random()-0.5);
+  for(const b of bons.slice(0,5)){
+    const pg=await precoDaPagina(b.url);
+    if(pg && Math.abs(pg-b.price)/b.price>0.15){
+      if(Math.abs(pg-b.price/100)/(b.price/100)<=0.15){ b.price/=100; b.old/=100; }
+      else { log('Lomadee: preco nao confere (API R$ '+fmt(b.price)+', loja R$ '+fmt(pg)+') - pulando '+b.title.slice(0,40)); continue; }
+    }
+    try{ const canais=await api('/affiliate/shortener/url',{organizationId:b.org, type:'Custom', url:b.url});
+      const link=(canais.flatMap(c=>c.shortUrls||[]))[0];
+      if(link) return {...b, link};
+      log('Lomadee: sem link para '+b.title.slice(0,50)+' '+((canais[0]||{}).message||''));
+    }catch(e){ log(e.message); }
+  }
+  return null;
+}
+// Divulga o site no grupo (endereco salvo em "Configurar loja"). Manda a capa do site como foto, se houver.
+function configLoja(){ try{ return JSON.parse(fs.readFileSync(path.join(__dirname,'site-config.json'),'utf8').replace(/^\uFEFF/,'')); }catch(e){ return {}; } }
+async function divulgarSite(){
+  const c=configLoja(); if(!/^https:/.test(c.url||'')) return 'Loja nao configurada';
+  if(!STATE.groupId) return 'Escolha o grupo antes';
+  const site=c.url.replace(/ingest\.php.*$/,''); let img=null;
+  try{ const h=await (await fetch(site,{signal:AbortSignal.timeout(15000)})).text();
+    const m=h.match(/property="og:image"\s+content="([^"]+)"/i); if(m) img=await baixarImagem(new URL(m[1],site).href); }catch(e){}
+  const corpo={chatId:STATE.groupId, text:(c.mensagem||'Veja todos os achados no nosso site:')+'\n\n'+site};
+  if(img){ corpo.imageBase64=img.base64; corpo.imageMime=img.mimetype; }
+  try{ const r=await fetch('http://127.0.0.1:3000/api/sendText',{method:'POST',headers:{'Content-Type':'application/json','X-Api-Key':GW_KEY},signal:AbortSignal.timeout(120000),body:JSON.stringify(corpo)});
+    const msg=r.ok ? 'Site divulgado: '+site : 'Gateway recusou: '+(await r.text()).slice(0,120); log(msg); return msg;
+  }catch(e){ log('Divulgacao falhou: '+e.message); return 'Falhou: '+e.message; }
+}
+app.post('/api/divulgar', async (req,res)=>res.json({msg: await divulgarSite()}));
 async function runFlowHandler(req,res){
   const myGen = RUN_GEN;
   if(req.body){ applyHours(req.body); if(req.body.query!==undefined) STATE.query=req.body.query; if(req.body.intervalMin){ const n=Number(req.body.intervalMin); if(n>0) STATE.intervalMin=n; } if(req.body.groupId) STATE.groupId=req.body.groupId; }
@@ -656,8 +755,20 @@ async function runFlowHandler(req,res){
   try{
     // Alterna: Mercado Livre -> Shopee -> Shein (so lojas ligadas e com link ainda nao enviado)
     const ciclo = [{loja:'ml'}];
-    for(const [loja,ligada] of [['shopee',STATE.shopeeOn],['shein',STATE.sheinOn]]){ if(!ligada) continue; const it = proximoLink(loja); if(it) ciclo.push({loja,it}); else log(loja+': sem link novo para enviar'); }
-    const vez = ciclo[STATE.platIdx % ciclo.length];
+    for(const [loja,ligada] of [['shopee',STATE.shopeeOn],['shein',STATE.sheinOn],['lomadee',STATE.lomadeeOn]]){ if(!ligada) continue; const it = proximoLink(loja); if(it) ciclo.push({loja,it}); else log(loja+': sem link novo para enviar'); }
+    if(STATE.shopeeBusca && String(STATE.searchTerm||'').trim()) ciclo.push({loja:'busca'});
+    if(STATE.lomadeeOn && !ciclo.some(c=>c.loja==='lomadee') && tokenLomadee()) ciclo.push({loja:'lomadeeApi'});
+    let vez = ciclo[STATE.platIdx % ciclo.length];
+    if(vez.loja==='lomadeeApi'){
+      let it=null; try{ it=await buscarLomadee(); }catch(e){ log(e.message); }
+      if(myGen !== RUN_GEN) return;
+      if(it) vez={loja:'lomadee', it}; else { STATE.platIdx++; vez={loja:'ml'}; }
+    }
+    if(vez.loja==='busca'){
+      let it=null; try{ it=await buscarShopee(); }catch(e){ log('Busca Shopee falhou: '+e.message); }
+      if(myGen !== RUN_GEN) return;
+      if(it) vez={loja:'shopee', it}; else { STATE.platIdx++; vez={loja:'ml'}; }
+    }
     if(vez.loja!=='ml') return await enviarLink(vez.loja, vez.it, res, myGen);
     let scan, scanRes={ok:true,status:200};
     try{ scan = [await getFirstOfferFromOfertas(STATE.query)]; }catch(e){ scan={error:e.message}; scanRes={ok:false,status:500}; }
@@ -703,12 +814,14 @@ const RUN_TIMEOUT_MS = 15*60*1000;   // nenhuma execucao pode passar disso
 app.get('/api/history', (req,res)=>res.json(SENT_HISTORY.slice(-200).reverse()));
 app.post('/api/run-n8n', async (req,res)=>{
   if(RUNNING) return res.json({ok:false, msg:'Ja tem uma execucao em andamento - aguarde terminar'});
-  RUNNING=true; const gen=++RUN_GEN; let timer;
+  RUNNING=true; const gen=++RUN_GEN; let timer; const antes=STATE.lastSendAt;
   try{
     await Promise.race([
       runFlowHandler(req,res),
       new Promise((_,rej)=>{ timer=setTimeout(()=>rej(new Error('TRAVOU: execucao passou de 15 min')), RUN_TIMEOUT_MS); })
     ]);
+    const cada=parseInt(configLoja().divulgar,10)||0;
+    if(cada>0 && STATE.lastSendAt!==antes){ STATE.desdeDivulgar=(STATE.desdeDivulgar||0)+1; if(STATE.desdeDivulgar>=cada){ STATE.desdeDivulgar=0; await new Promise(r=>setTimeout(r,20000)); await divulgarSite(); } }
   }catch(e){
     log('VIGIA: '+e.message+' - reiniciando o Chrome e seguindo o agendamento');
     RUN_GEN++;                       // a execucao travada, se acordar, nao envia mais nada
