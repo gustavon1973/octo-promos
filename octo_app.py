@@ -450,6 +450,7 @@ class App(tk.Tk):
         self.runners = {}
         self.profiles = []
         self.selected_profile = tk.StringVar(value="")
+        self.saved_profile = self.load_settings().get("profile", "")   # ultimo perfil usado
         s = self.load_settings()
         self.query_var = tk.StringVar(value=s.get("query", ""))
         self.interval_var = tk.StringVar(value=str(s.get("interval", "30")))
@@ -460,6 +461,7 @@ class App(tk.Tk):
         self.shein_var = tk.BooleanVar(value=bool(s.get("shein_on", False)))
         self.shopee_comm_var = tk.StringVar(value=str(s.get("shopee_comm", "12")))
         self.shopee_busca_var = tk.BooleanVar(value=bool(s.get("shopee_busca", False)))
+        self.lomadee_var = tk.BooleanVar(value=bool(s.get("lomadee_on", False)))
         self.light_var = tk.BooleanVar(value=bool(s.get("only_lightning", False)))
         self.tomorrow_var = tk.BooleanVar(value=bool(s.get("tomorrow", False)))
         self.full_var = tk.BooleanVar(value=bool(s.get("full_only", True)))
@@ -557,7 +559,7 @@ class App(tk.Tk):
     def save_settings(self):
         try:
             with open(SETTINGS_FILE, "w", encoding="utf-8") as f:
-                json.dump({"query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "rotate": self.rotate_var.get(), "min_rating": self.rating_var.get(), "full_only": self.full_var.get(), "free_shipping": self.free_var.get(), "min_commission": self.comm_var.get(), "max_price": self.maxp_var.get(), "only_lightning": self.light_var.get(), "shopee_on": self.shopee_var.get(), "shein_on": self.shein_var.get(), "shopee_comm": self.shopee_comm_var.get(), "shopee_busca": self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "min_sales": self.sales_var.get(), "end_hour": self.end_var.get(),
+                json.dump({"profile": self.selected_profile.get() or self.saved_profile, "query": self.query_var.get(), "interval": self.interval_var.get(), "start_hour": self.start_var.get(), "search_term": self.search_var.get(), "min_discount": self.disc_var.get(), "rotate": self.rotate_var.get(), "min_rating": self.rating_var.get(), "full_only": self.full_var.get(), "free_shipping": self.free_var.get(), "min_commission": self.comm_var.get(), "max_price": self.maxp_var.get(), "only_lightning": self.light_var.get(), "shopee_on": self.shopee_var.get(), "shein_on": self.shein_var.get(), "lomadee_on": self.lomadee_var.get(), "shopee_comm": self.shopee_comm_var.get(), "shopee_busca": self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "min_sales": self.sales_var.get(), "end_hour": self.end_var.get(),
                            "group": self.group_var.get().strip(), "group_name": self.group_name_var.get()}, f, ensure_ascii=False, indent=1)
         except Exception as e:
             self.log(PANE_DASH, f"Aviso: nao consegui salvar as configuracoes ({e})")
@@ -586,7 +588,7 @@ class App(tk.Tk):
         self.profile_label = ttk.Label(pf, text="", wraplength=200, font=("Segoe UI", 9, "bold")); self.profile_label.pack(anchor="w", pady=(4, 0))
         ml = ttk.LabelFrame(cols, text="Mercado Livre", padding=8); ml.grid(row=0, column=4, sticky="nsew", padx=(8, 0))
         sh = ttk.LabelFrame(cols, text="Shopee", padding=8); sh.grid(row=0, column=6, sticky="nsew", padx=(8, 0))
-        she = ttk.LabelFrame(cols, text="Shein", padding=8); she.grid(row=0, column=8, sticky="nsew", padx=(8, 0))
+        she = ttk.LabelFrame(cols, text="Shein / Lomadee", padding=8); she.grid(row=0, column=8, sticky="nsew", padx=(8, 0))
         for quadro, loja, var in ((sh, "Shopee", self.shopee_var), (she, "Shein", self.shein_var)):
             ttk.Checkbutton(quadro, text="Enviar meus links", variable=var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w")
             ttk.Button(quadro, text="Cadastrar links", command=lambda l=loja: links_form.abrir(self, l, BOT_DIR)).pack(anchor="w", pady=4)
@@ -596,6 +598,10 @@ class App(tk.Tk):
         sm.bind("<<ComboboxSelected>>", lambda e: self.on_filters_change(force=True))
 
         ttk.Checkbutton(sh, text="Buscar o termo", variable=self.shopee_busca_var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w", pady=(6, 0))
+
+        ttk.Checkbutton(she, text="Enviar Lomadee", variable=self.lomadee_var, command=lambda: self.on_filters_change(force=True)).pack(anchor="w", pady=(8, 0))
+        ttk.Button(she, text="Links Lomadee", command=lambda: links_form.abrir(self, "Lomadee", BOT_DIR)).pack(anchor="w", pady=4)
+        ttk.Button(she, text="Token Lomadee", command=lambda: links_form.token_lomadee(self, BOT_DIR)).pack(anchor="w")
 
         def linha(pai, n):
             fr = ttk.Frame(pai); fr.grid(row=n, column=0, sticky="w", pady=2); return fr
@@ -878,7 +884,7 @@ class App(tk.Tk):
 
     def push_robot_config(self):
         # variaveis do Tk so podem ser lidas na thread principal; a rede roda numa thread a parte
-        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "maxPrice": self.safe_maxprice(), "onlyLightning": self.light_var.get(), "shopeeOn": self.shopee_var.get(), "sheinOn": self.shein_var.get(), "shopeeMinComm": self.shopee_comm_var.get(), "shopeeBusca": bool(self.get_search()) and self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "maxPrice": self.safe_maxprice(), "onlyLightning": self.light_var.get(), "shopeeOn": self.shopee_var.get(), "sheinOn": self.shein_var.get(), "lomadeeOn": self.lomadee_var.get(), "shopeeMinComm": self.shopee_comm_var.get(), "shopeeBusca": bool(self.get_search()) and self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.sent_filters = (payload["query"], payload["searchTerm"], payload["minDiscount"], payload["rotate"], payload["minRating"], payload["minSales"], payload["fullOnly"], payload["freeShipping"], payload["minCommission"], payload["maxPrice"], payload["onlyLightning"], payload["tomorrow"]); self.sent_interval = payload["intervalMin"]; self.sent_hours = (payload["startHour"], payload["endHour"])
         threading.Thread(target=self._push_robot_config, args=(payload,), daemon=True).start()
     def _push_robot_config(self, payload):
@@ -948,7 +954,11 @@ class App(tk.Tk):
         self.selected_profile.set("")
         for i, (d, label) in enumerate(profs):
             self.profile_box.insert("end", f"{i + 1} - {label}")
-        if len(profs) == 1:
+        ultimo = next((i for i, (d, _) in enumerate(profs) if d == self.saved_profile), None)
+        if ultimo is not None:
+            self.selected_profile.set(profs[ultimo][0]); self.profile_box.selection_set(ultimo); self.profile_box.see(ultimo)
+            self.profile_label.config(text=f"Perfil selecionado: {profs[ultimo][1]}")
+        elif len(profs) == 1:
             self.selected_profile.set(profs[0][0]); self.profile_box.selection_set(0)
             self.profile_label.config(text=f"Perfil: {profs[0][1]} (unico - ja liberado)")
         elif not profs:
@@ -962,6 +972,7 @@ class App(tk.Tk):
         if not sel: return
         d, label = self.profiles[sel[0]]
         self.selected_profile.set(d); self.profile_label.config(text=f"Perfil selecionado: {label}")
+        self.saved_profile = d; self.save_settings()
         self.log(PANE_DASH, f"Perfil selecionado no app: {label} ({d})")
         self.refresh_ui()
 
@@ -1111,7 +1122,7 @@ class App(tk.Tk):
         if not (self.running and self.gw_ready and self.robot_ready) or self.run_busy or getattr(self, "cycle", False): return
         if self.query_var.get() == CUSTOM_SEARCH and not self.search_var.get().strip():
             messagebox.showwarning("Busca personalizada", "Digite o que voce quer buscar (ao lado do Nicho) ou escolha outro nicho."); return
-        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "maxPrice": self.safe_maxprice(), "onlyLightning": self.light_var.get(), "shopeeOn": self.shopee_var.get(), "sheinOn": self.shein_var.get(), "shopeeMinComm": self.shopee_comm_var.get(), "shopeeBusca": bool(self.get_search()) and self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
+        payload = {"query": self.get_query(), "searchTerm": self.get_search(), "minDiscount": self.safe_discount(), "rotate": self.rotate_var.get(), "minRating": self.safe_rating(), "minSales": self.safe_sales(), "fullOnly": self.full_var.get(), "freeShipping": self.free_var.get(), "minCommission": self.safe_commission(), "maxPrice": self.safe_maxprice(), "onlyLightning": self.light_var.get(), "shopeeOn": self.shopee_var.get(), "sheinOn": self.shein_var.get(), "lomadeeOn": self.lomadee_var.get(), "shopeeMinComm": self.shopee_comm_var.get(), "shopeeBusca": bool(self.get_search()) and self.shopee_busca_var.get(), "tomorrow": self.tomorrow_var.get(), "intervalMin": self.safe_interval(), "startHour": self.safe_hours()[0], "endHour": self.safe_hours()[1], "groupId": self.group_var.get().strip()}
         self.save_settings(); self.sent_interval = payload["intervalMin"]
         self.run_busy = True; self.refresh_ui()
         self.log(PANE_DASH, "Executar Agora: iniciado (pode levar 1-2 min)...")
